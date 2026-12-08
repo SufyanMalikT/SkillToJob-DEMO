@@ -24,4 +24,4 @@
 
 | Variable | Description | Example / Default |
 | --- | --- | --- |
-| `VITE_API_BASE_URL` | Base URL for backend API requests (never store secrets in `VITE_*`) | `http://127.0.0.1:8000/api` |
+| `VITE_API_BASE_URL` | Base URL for backend API requests (defaults to same-origin `/api` in the full-stack demo and preview environments) | `/api` |

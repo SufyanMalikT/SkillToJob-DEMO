@@ -26,7 +26,7 @@ Copy `.env.example` to `.env` if needed:
 Copy-Item .env.example .env
 ```
 
-- `VITE_API_BASE_URL`: Backend API base URL (default: `http://127.0.0.1:8000/api`).
+- `VITE_API_BASE_URL`: Backend API base URL (default: `/api` in the full-stack Express demo environment; automatically resolves to same-origin `/api` if a loopback address is configured while running on a remote preview hostname).
 - Never store secrets in `frontend/.env` — all `VITE_*` variables are publicly embedded in the browser bundle.
 
 ## Development Commands

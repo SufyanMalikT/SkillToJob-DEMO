@@ -30,6 +30,8 @@ dist/
 dist-ssr/
 .eslintcache
 *.tsbuildinfo
+bun.lock
+bun.lockb
 
 # Test & coverage artifacts
 .coverage
