@@ -5,7 +5,6 @@ import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
 import { RoleRoute } from './features/auth/components/RoleRoute';
 import { AdminDashboardPage } from './features/auth/pages/AdminDashboardPage';
 import { CandidateDashboardPage } from './features/auth/pages/CandidateDashboardPage';
-import { EmployerDashboardPage } from './features/auth/pages/EmployerDashboardPage';
 import { LoginPage } from './features/auth/pages/LoginPage';
 import { ProfilePage } from './features/auth/pages/ProfilePage';
 import { RegisterPage } from './features/auth/pages/RegisterPage';
@@ -17,6 +16,8 @@ import { AssessmentDiscoveryPage } from './features/assessments/pages/Assessment
 import { CandidateProfilePage } from './features/candidate/pages/CandidateProfilePage';
 import { HomePage } from './features/landing/pages/HomePage';
 import { SkillPassportPage } from './features/passport/pages/SkillPassportPage';
+import { TalentDiscoveryPage } from './features/employers/pages/TalentDiscoveryPage';
+import { EmployerCandidatePassportPage } from './features/employers/pages/EmployerCandidatePassportPage';
 import { AdminSubmissionDetailPage } from './features/submissions/pages/AdminSubmissionDetailPage';
 import { AdminSubmissionsPage } from './features/submissions/pages/AdminSubmissionsPage';
 import { AppLayout } from './layouts/AppLayout';
@@ -46,8 +47,9 @@ export function AppRoutes() {
             <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
           </Route>
 
-          <Route element={<RoleRoute allowedRoles={['EMPLOYER']} />}>
-            <Route path="/employer/dashboard" element={<EmployerDashboardPage />} />
+          <Route element={<RoleRoute allowedRoles={['EMPLOYER', 'ADMIN']} />}>
+            <Route path="/employer/dashboard" element={<TalentDiscoveryPage />} />
+            <Route path="/employer/candidates/:candidateId/passport" element={<EmployerCandidatePassportPage />} />
           </Route>
 
           <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>

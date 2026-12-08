@@ -1,0 +1,263 @@
+import { useState, useEffect } from 'react';
+import type { AssessmentDifficulty, AvailabilityStatus } from '../types';
+import type { SkillCatalogItem } from '../../candidate/types';
+import { listSkillCatalog } from '../../candidate/candidateApi';
+import { Button } from '../../../components/ui/Button';
+import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
+
+interface TalentSearchFiltersProps {
+  searchQuery: string;
+  onSearchChange: (val: string) => void;
+  selectedSkillIds: string[];
+  onSkillsChange: (skillIds: string[]) => void;
+  skillMatch: 'all' | 'any';
+  onSkillMatchChange: (match: 'all' | 'any') => void;
+  availability: AvailabilityStatus | '';
+  onAvailabilityChange: (av: AvailabilityStatus | '') => void;
+  minExperience: number | '';
+  onMinExperienceChange: (exp: number | '') => void;
+  difficulty: AssessmentDifficulty | '';
+  onDifficultyChange: (diff: AssessmentDifficulty | '') => void;
+  onApplyFilters: () => void;
+  onResetFilters: () => void;
+  totalResults: number;
+}
+
+export function TalentSearchFilters({
+  searchQuery,
+  onSearchChange,
+  selectedSkillIds,
+  onSkillsChange,
+  skillMatch,
+  onSkillMatchChange,
+  availability,
+  onAvailabilityChange,
+  minExperience,
+  onMinExperienceChange,
+  difficulty,
+  onDifficultyChange,
+  onApplyFilters,
+  onResetFilters,
+}: TalentSearchFiltersProps) {
+  const [catalogSkills, setCatalogSkills] = useState<SkillCatalogItem[]>([]);
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    listSkillCatalog()
+      .then((items) => {
+        if (active) {
+          setCatalogSkills(items);
+        }
+      })
+      .catch(() => {
+        // Degrades gracefully
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSkillToggle = (skillId: string) => {
+    if (selectedSkillIds.includes(skillId)) {
+      onSkillsChange(selectedSkillIds.filter((id) => id !== skillId));
+    } else {
+      onSkillsChange([...selectedSkillIds, skillId]);
+    }
+  };
+
+  const activeFilterCount =
+    (searchQuery ? 1 : 0) +
+    selectedSkillIds.length +
+    (availability ? 1 : 0) +
+    (minExperience !== '' ? 1 : 0) +
+    (difficulty ? 1 : 0);
+
+  return (
+    <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm font-semibold text-ink-primary">Talent Discovery & Filters</h2>
+          {activeFilterCount > 0 && (
+            <span className="rounded-full bg-accent-primary/20 px-2.5 py-0.5 font-mono text-xs font-semibold text-accent-bright">
+              {activeFilterCount} active
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="text-xs font-semibold text-ink-secondary hover:text-ink-primary underline transition"
+            >
+              Reset all filters
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsExpanded((prev) => !prev)}
+            className="rounded-lg border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition hover:border-line-strong"
+          >
+            {isExpanded ? 'Hide Advanced Filters' : 'Advanced Filters'}
+          </button>
+        </div>
+      </div>
+
+      {/* Primary search row */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+        <div className="sm:col-span-9">
+          <label htmlFor="talent-keyword-search" className={labelClassName}>
+            Keyword Search
+          </label>
+          <input
+            id="talent-keyword-search"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search by name, headline, location, or bio..."
+            className={`mt-1 ${inputClassName}`}
+          />
+        </div>
+        <div className="flex items-end sm:col-span-3">
+          <Button
+            type="button"
+            variant="primary"
+            onClick={onApplyFilters}
+            className="w-full"
+          >
+            Apply Filters
+          </Button>
+        </div>
+      </div>
+
+      {/* Advanced filters drawer */}
+      {isExpanded && (
+        <div className="space-y-4 border-t border-line-subtle pt-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {/* Availability */}
+            <div>
+              <label htmlFor="talent-filter-availability" className={labelClassName}>
+                Availability Status
+              </label>
+              <select
+                id="talent-filter-availability"
+                value={availability}
+                onChange={(e) => onAvailabilityChange(e.target.value as AvailabilityStatus | '')}
+                className={`mt-1 ${selectClassName}`}
+              >
+                <option value="">All availabilities</option>
+                <option value="OPEN_TO_OPPORTUNITIES">Open to Opportunities</option>
+                <option value="ACTIVELY_LOOKING">Actively Looking</option>
+                <option value="NOT_AVAILABLE">Not Available</option>
+              </select>
+            </div>
+
+            {/* Minimum Experience */}
+            <div>
+              <label htmlFor="talent-filter-minexp" className={labelClassName}>
+                Minimum Experience (Years)
+              </label>
+              <input
+                id="talent-filter-minexp"
+                type="number"
+                min="0"
+                max="60"
+                value={minExperience}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onMinExperienceChange(val === '' ? '' : Math.max(0, Number(val)));
+                }}
+                placeholder="e.g. 3"
+                className={`mt-1 ${inputClassName}`}
+              />
+            </div>
+
+            {/* Assessment Difficulty */}
+            <div>
+              <label htmlFor="talent-filter-difficulty" className={labelClassName}>
+                Assessment Difficulty Evidence
+              </label>
+              <select
+                id="talent-filter-difficulty"
+                value={difficulty}
+                onChange={(e) => onDifficultyChange(e.target.value as AssessmentDifficulty | '')}
+                className={`mt-1 ${selectClassName}`}
+              >
+                <option value="">All difficulty levels</option>
+                <option value="BEGINNER">Beginner</option>
+                <option value="INTERMEDIATE">Intermediate</option>
+                <option value="ADVANCED">Advanced</option>
+                <option value="EXPERT">Expert</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Verified Skills multi-select & Match Mode */}
+          <div className="space-y-2 border-t border-line-subtle pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className={labelClassName}>
+                Verified Skills Filter (Assessment-Backed Only)
+              </label>
+              {selectedSkillIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-ink-muted">Match mode:</span>
+                  <div className="inline-flex rounded-lg border border-line-subtle bg-elevated p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onSkillMatchChange('all')}
+                      className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
+                        skillMatch === 'all'
+                          ? 'bg-accent-primary text-slate-950'
+                          : 'text-ink-secondary hover:text-ink-primary'
+                      }`}
+                    >
+                      ALL (AND)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSkillMatchChange('any')}
+                      className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
+                        skillMatch === 'any'
+                          ? 'bg-accent-primary text-slate-950'
+                          : 'text-ink-secondary hover:text-ink-primary'
+                      }`}
+                    >
+                      ANY (OR)
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {catalogSkills.length === 0 ? (
+              <p className="text-xs text-ink-muted">Loading skills catalog...</p>
+            ) : (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {catalogSkills.map((skill) => {
+                  const isSelected = selectedSkillIds.includes(skill.id);
+                  return (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      onClick={() => handleSkillToggle(skill.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                        isSelected
+                          ? 'border-accent-bright bg-accent-primary/20 text-accent-bright font-semibold'
+                          : 'border-line-subtle bg-elevated text-ink-secondary hover:border-line-strong hover:text-ink-primary'
+                      }`}
+                    >
+                      <span>{skill.name}</span>
+                      <span className="font-mono text-[10px] text-ink-muted">({skill.category})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

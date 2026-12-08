@@ -3,6 +3,7 @@ import { assessmentsRouter } from './assessments.ts';
 import { authRouter } from './auth.ts';
 import { candidateRouter, skillsRouter } from './candidate.ts';
 import { evaluationsRouter } from './evaluations.ts';
+import { employerRouter } from './employers.ts';
 import { passportRouter } from './passport.ts';
 
 export function createApiApp(): Express {
@@ -12,6 +13,7 @@ export function createApiApp(): Express {
   // API v1 routes
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/candidate', candidateRouter);
+  app.use('/api/v1/employer', employerRouter);
   app.use('/api/v1/skills', skillsRouter);
   app.use('/api/v1', assessmentsRouter);
   app.use('/api/v1', evaluationsRouter);
