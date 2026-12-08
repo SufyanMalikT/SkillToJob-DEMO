@@ -10,7 +10,6 @@ import { getAdminAttempt, listAdminAttempts } from '../adminApi';
 import type {
   AdminAttemptDetailResponse,
   AdminAttemptsListResponse,
-  AdminAttemptSummaryItem,
   AttemptMonitoringStatus,
 } from '../types';
 
@@ -113,9 +112,17 @@ export function AdminAttemptsPage() {
 
   // Attempt detail modal state
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailData, setDetailData] = useState<AdminAttemptDetailResponse | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRetryTick, setDetailRetryTick] = useState(0);
+  const detailKey = selectedAttemptId ? `${selectedAttemptId}:${detailRetryTick}` : null;
+  const [settledDetail, setSettledDetail] = useState<{
+    key: string;
+    data: AdminAttemptDetailResponse | null;
+    error: string | null;
+  } | null>(null);
+
+  const detailLoading = Boolean(detailKey && settledDetail?.key !== detailKey);
+  const detailData = detailKey && settledDetail?.key === detailKey ? settledDetail.data : null;
+  const detailError = detailKey && settledDetail?.key === detailKey ? settledDetail.error : null;
 
   useEffect(() => {
     let active = true;
@@ -187,17 +194,12 @@ export function AdminAttemptsPage() {
 
   // Fetch attempt detail when selected
   useEffect(() => {
-    if (!selectedAttemptId) {
-      setDetailData(null);
-      setDetailError(null);
-      setDetailLoading(false);
+    if (!selectedAttemptId || !detailKey) {
       return;
     }
 
     let active = true;
     const reqId = ++detailRequestIdRef.current;
-    setDetailLoading(true);
-    setDetailError(null);
 
     const fetchDetail = async () => {
       try {
@@ -205,7 +207,11 @@ export function AdminAttemptsPage() {
         if (!active || reqId !== detailRequestIdRef.current) {
           return;
         }
-        setDetailData(response);
+        setSettledDetail({
+          key: detailKey,
+          data: response,
+          error: null,
+        });
       } catch (err) {
         if (!active || reqId !== detailRequestIdRef.current) {
           return;
@@ -214,11 +220,11 @@ export function AdminAttemptsPage() {
           err instanceof AuthApiError
             ? err.message
             : 'Unable to load attempt details right now.';
-        setDetailError(msg);
-      } finally {
-        if (active && reqId === detailRequestIdRef.current) {
-          setDetailLoading(false);
-        }
+        setSettledDetail({
+          key: detailKey,
+          data: null,
+          error: msg,
+        });
       }
     };
 
@@ -227,7 +233,7 @@ export function AdminAttemptsPage() {
     return () => {
       active = false;
     };
-  }, [selectedAttemptId]);
+  }, [selectedAttemptId, detailKey]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -610,7 +616,10 @@ export function AdminAttemptsPage() {
                           <Button
                             variant="secondary"
                             size="sm"
-                            onClick={() => setSelectedAttemptId(attempt.id)}
+                            onClick={() => {
+                              setDetailRetryTick(0);
+                              setSelectedAttemptId(attempt.id);
+                            }}
                           >
                             View Details
                           </Button>
@@ -709,11 +718,7 @@ export function AdminAttemptsPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      const id = selectedAttemptId;
-                      setSelectedAttemptId(null);
-                      setTimeout(() => setSelectedAttemptId(id), 0);
-                    }}
+                    onClick={() => setDetailRetryTick((prev) => prev + 1)}
                   >
                     Retry
                   </Button>

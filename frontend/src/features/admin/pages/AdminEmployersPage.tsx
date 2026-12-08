@@ -106,9 +106,22 @@ export function AdminEmployersPage() {
   // Employer detail / shortlist modal state
   const [selectedEmployer, setSelectedEmployer] = useState<AdminUserSummary | null>(null);
   const [shortlistPage, setShortlistPage] = useState(1);
-  const [shortlistLoading, setShortlistLoading] = useState(false);
-  const [shortlistData, setShortlistData] = useState<AdminEmployerShortlistResponse | null>(null);
-  const [shortlistError, setShortlistError] = useState<string | null>(null);
+  const [shortlistRetryTick, setShortlistRetryTick] = useState(0);
+  const selectedEmployerId = selectedEmployer?.id ?? null;
+  const shortlistKey = selectedEmployerId
+    ? `${selectedEmployerId}:${shortlistPage}:${shortlistRetryTick}`
+    : null;
+  const [settledShortlist, setSettledShortlist] = useState<{
+    key: string;
+    data: AdminEmployerShortlistResponse | null;
+    error: string | null;
+  } | null>(null);
+
+  const shortlistLoading = Boolean(shortlistKey && settledShortlist?.key !== shortlistKey);
+  const shortlistData =
+    shortlistKey && settledShortlist?.key === shortlistKey ? settledShortlist.data : null;
+  const shortlistError =
+    shortlistKey && settledShortlist?.key === shortlistKey ? settledShortlist.error : null;
 
   // Status mutation state
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUserSummary | null>(null);
@@ -201,29 +214,28 @@ export function AdminEmployersPage() {
 
   // Fetch employer shortlist when an employer is selected or shortlistPage changes
   useEffect(() => {
-    if (!selectedEmployer) {
-      setShortlistData(null);
-      setShortlistError(null);
-      setShortlistLoading(false);
+    if (!selectedEmployerId || !shortlistKey) {
       return;
     }
 
     let active = true;
     const reqId = ++shortlistRequestIdRef.current;
-    setShortlistLoading(true);
-    setShortlistError(null);
 
     const fetchShortlist = async () => {
       try {
-        const response = await getAdminEmployerShortlist(selectedEmployer.id, {
+        const response = await getAdminEmployerShortlist(selectedEmployerId, {
           page: shortlistPage,
           page_size: SHORTLIST_PAGE_SIZE,
         });
         if (!active || reqId !== shortlistRequestIdRef.current) {
           return;
         }
-        setShortlistData(response);
-        setShortlistCounts((prev) => ({ ...prev, [selectedEmployer.id]: response.count }));
+        setSettledShortlist({
+          key: shortlistKey,
+          data: response,
+          error: null,
+        });
+        setShortlistCounts((prev) => ({ ...prev, [selectedEmployerId]: response.count }));
       } catch (err) {
         if (!active || reqId !== shortlistRequestIdRef.current) {
           return;
@@ -232,11 +244,11 @@ export function AdminEmployersPage() {
           err instanceof AuthApiError
             ? err.message
             : 'Unable to load shortlisted candidates for this employer.';
-        setShortlistError(msg);
-      } finally {
-        if (active && reqId === shortlistRequestIdRef.current) {
-          setShortlistLoading(false);
-        }
+        setSettledShortlist({
+          key: shortlistKey,
+          data: null,
+          error: msg,
+        });
       }
     };
 
@@ -245,7 +257,7 @@ export function AdminEmployersPage() {
     return () => {
       active = false;
     };
-  }, [selectedEmployer, shortlistPage]);
+  }, [selectedEmployerId, shortlistPage, shortlistKey]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -304,6 +316,7 @@ export function AdminEmployersPage() {
   const handleOpenEmployerShortlist = (emp: AdminUserSummary) => {
     setSelectedEmployer(emp);
     setShortlistPage(1);
+    setShortlistRetryTick(0);
     setActionError(null);
     setFeedbackMessage(null);
   };
@@ -789,7 +802,7 @@ export function AdminEmployersPage() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => setShortlistPage((p) => p)}
+                      onClick={() => setShortlistRetryTick((prev) => prev + 1)}
                     >
                       Retry
                     </Button>
