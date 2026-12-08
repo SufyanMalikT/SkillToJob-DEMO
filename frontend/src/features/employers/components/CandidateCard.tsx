@@ -1,11 +1,17 @@
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { AvailabilityStatus } from '../../candidate/types';
 import type { EmployerCandidate } from '../types';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
+import { formatPassportDate, safeExternalHref } from '../../passport/formatters';
 
 interface CandidateCardProps {
-  candidate: EmployerCandidate;
+  candidate: EmployerCandidate & { shortlisted_at?: string };
+  onToggleShortlist?: (candidate: EmployerCandidate) => Promise<void> | void;
+  shortlistPending?: boolean;
+  shortlistDisabled?: boolean;
+  shortlistError?: string | null;
 }
 
 function formatAvailability(status: AvailabilityStatus): { label: string; variant: 'verified' | 'neutral' | 'evidence' } {
@@ -21,40 +27,78 @@ function formatAvailability(status: AvailabilityStatus): { label: string; varian
   }
 }
 
-export function CandidateCard({ candidate }: CandidateCardProps) {
+export function CandidateCard({
+  candidate,
+  onToggleShortlist,
+  shortlistPending = false,
+  shortlistDisabled = false,
+  shortlistError = null,
+}: CandidateCardProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const avail = formatAvailability(candidate.availability_status);
+  const githubHref = safeExternalHref(candidate.github_url);
+  const linkedinHref = safeExternalHref(candidate.linkedin_url);
+  const portfolioHref = safeExternalHref(candidate.portfolio_url);
+
+  const shortlistButtonLabel = shortlistPending
+    ? candidate.is_shortlisted
+      ? 'Removing...'
+      : 'Adding...'
+    : candidate.is_shortlisted
+      ? 'Remove from Shortlist'
+      : 'Add to Shortlist';
+  const headingId = `candidate-card-heading-${candidate.id}`;
 
   return (
-    <Card className="flex flex-col justify-between p-6 transition hover:border-line-strong">
+    <Card
+      as="article"
+      aria-labelledby={headingId}
+      className="flex flex-col justify-between p-6 transition hover:border-line-strong"
+    >
       <div className="space-y-4">
         {/* Header row */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-ink-primary">
+            <h2 id={headingId} className="text-lg font-bold text-ink-primary">
               {candidate.first_name} {candidate.last_name}
             </h2>
             <p className="mt-0.5 text-sm font-medium text-accent-teal">
               {candidate.headline || 'Software Engineer'}
             </p>
           </div>
-          <Badge variant={avail.variant}>{avail.label}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {candidate.is_shortlisted && <Badge variant="accent">Shortlisted</Badge>}
+            <Badge variant={avail.variant}>{avail.label}</Badge>
+          </div>
         </div>
 
         {/* Location & Experience summary */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
           {candidate.location && (
             <span>
-              📍 <span className="text-ink-primary">{candidate.location}</span>
+              <span aria-hidden="true">📍</span>{' '}
+              <span className="text-ink-primary">{candidate.location}</span>
             </span>
           )}
           {candidate.years_of_experience !== null && (
             <span className="font-mono tabular-nums">
-              💼 <span className="font-semibold text-ink-primary">{candidate.years_of_experience} yrs</span> exp
+              <span aria-hidden="true">💼</span>{' '}
+              <span className="font-semibold text-ink-primary">{candidate.years_of_experience} yrs</span> exp
             </span>
           )}
           <span className="font-mono tabular-nums">
-            🛡️ <span className="font-semibold text-ink-primary">{candidate.verified_skills_count}</span> verified skill{candidate.verified_skills_count === 1 ? '' : 's'} ({candidate.total_evidence_count} evidence item{candidate.total_evidence_count === 1 ? '' : 's'})
+            <span aria-hidden="true">🛡️</span>{' '}
+            <span className="font-semibold text-ink-primary">{candidate.verified_skills_count}</span> verified skill{candidate.verified_skills_count === 1 ? '' : 's'} ({candidate.total_evidence_count} evidence item{candidate.total_evidence_count === 1 ? '' : 's'})
           </span>
+          {candidate.shortlisted_at && (
+            <span className="font-mono tabular-nums">
+              Shortlisted on{' '}
+              <span className="font-semibold text-ink-primary">
+                {formatPassportDate(candidate.shortlisted_at)}
+              </span>
+            </span>
+          )}
         </div>
 
         {/* Verified skills breakdown */}
@@ -82,54 +126,83 @@ export function CandidateCard({ candidate }: CandidateCardProps) {
         )}
       </div>
 
+      {/* Inline shortlist mutation error */}
+      {shortlistError && (
+        <p
+          role="alert"
+          className="mt-4 rounded-lg border border-status-danger/30 bg-status-danger/10 px-3 py-2 text-xs text-rose-200"
+        >
+          {shortlistError}
+        </p>
+      )}
+
       {/* Footer action and external links */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
         <div className="flex items-center gap-2 text-xs text-ink-secondary">
-          {candidate.github_url && (
+          {githubHref && (
             <a
-              href={candidate.github_url}
+              href={githubHref}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="hover:text-ink-primary underline transition"
             >
               GitHub
             </a>
           )}
-          {candidate.linkedin_url && (
+          {linkedinHref && (
             <a
-              href={candidate.linkedin_url}
+              href={linkedinHref}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="hover:text-ink-primary underline transition"
             >
               LinkedIn
             </a>
           )}
-          {candidate.portfolio_url && (
+          {portfolioHref && (
             <a
-              href={candidate.portfolio_url}
+              href={portfolioHref}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="hover:text-ink-primary underline transition"
             >
               Portfolio
             </a>
           )}
-          {!candidate.github_url && !candidate.linkedin_url && !candidate.portfolio_url && (
+          {!githubHref && !linkedinHref && !portfolioHref && (
             <span className="text-ink-muted">No external links provided</span>
           )}
         </div>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            // Emits navigation or callback to view passport for this candidate
-            window.location.href = `/employer/candidates/${candidate.id}/passport`;
-          }}
-        >
-          View Skill Passport
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onToggleShortlist && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={shortlistPending || shortlistDisabled}
+              aria-pressed={candidate.is_shortlisted}
+              onClick={() => {
+                void onToggleShortlist(candidate);
+              }}
+            >
+              {shortlistButtonLabel}
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              navigate(`/employer/candidates/${encodeURIComponent(candidate.id)}/passport`, {
+                state: {
+                  fromPath: location.pathname,
+                  fromSearch: location.search,
+                },
+              });
+            }}
+          >
+            View Skill Passport
+          </Button>
+        </div>
       </div>
     </Card>
   );

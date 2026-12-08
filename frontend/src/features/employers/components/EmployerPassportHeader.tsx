@@ -6,9 +6,15 @@ import type { EmployerPassportProfile } from '../types';
 
 interface EmployerPassportHeaderProps {
   profile: EmployerPassportProfile;
+  backTo?: string;
+  backLabel?: string;
 }
 
-export function EmployerPassportHeader({ profile }: EmployerPassportHeaderProps) {
+export function EmployerPassportHeader({
+  profile,
+  backTo = '/employer/talent',
+  backLabel = '← Back to Talent Discovery',
+}: EmployerPassportHeaderProps) {
   const fullName = `${profile.first_name} ${profile.last_name}`.trim() || 'Candidate';
   const githubHref = safeExternalHref(profile.github_url);
   const linkedinHref = safeExternalHref(profile.linkedin_url);
@@ -25,8 +31,8 @@ export function EmployerPassportHeader({ profile }: EmployerPassportHeaderProps)
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-3xl space-y-2">
           <div className="flex items-center gap-3">
-            <Link to="/employer/dashboard" className="text-xs font-medium text-accent-bright hover:underline">
-              ← Back to Talent Discovery
+            <Link to={backTo} className="text-xs font-medium text-accent-bright hover:underline">
+              {backLabel}
             </Link>
           </div>
           <p className="font-mono text-xs font-medium tracking-widest text-accent-teal uppercase">

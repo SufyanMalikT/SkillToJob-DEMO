@@ -729,4 +729,274 @@ describe('Employer Talent Discovery & Candidate Passport API', () => {
     expect(adminPassRes.status).toBe(200);
     expect(adminPassRes.data.profile.candidate_id).toBe(firstCandId);
   });
+
+  // 17: min_experience numeric & non-finite validation
+  it('17: validates min_experience using finite non-negative numbers and rejects Infinity, -Infinity, NaN, and negative values', async () => {
+    const expCand = await registerCandidate(
+      `cand_minexp_${Date.now()}@skilltojob.test`,
+      'MinExp',
+      'Tester',
+    );
+    await api('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: expCand.token,
+      body: JSON.stringify({ years_of_experience: 3 }),
+    });
+
+    // Valid integers (0, 3)
+    const zeroRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp&min_experience=0',
+      { token: employerToken },
+    );
+    expect(zeroRes.status).toBe(200);
+    expect(zeroRes.data.results.map((r) => r.id)).toContain(expCand.userId);
+
+    const exactIntRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp&min_experience=3',
+      { token: employerToken },
+    );
+    expect(exactIntRes.status).toBe(200);
+    expect(exactIntRes.data.results.map((r) => r.id)).toContain(expCand.userId);
+
+    // Valid decimals (2.5 passes, 3.5 excludes 3 years)
+    const decMatchRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp&min_experience=2.5',
+      { token: employerToken },
+    );
+    expect(decMatchRes.status).toBe(200);
+    expect(decMatchRes.data.results.map((r) => r.id)).toContain(expCand.userId);
+
+    const decHigherRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp&min_experience=3.5',
+      { token: employerToken },
+    );
+    expect(decHigherRes.status).toBe(200);
+    expect(decHigherRes.data.results.map((r) => r.id)).not.toContain(expCand.userId);
+
+    // Empty and missing values succeed as unfiltered
+    const emptyRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp&min_experience=',
+      { token: employerToken },
+    );
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.data.results.map((r) => r.id)).toContain(expCand.userId);
+
+    const missingRes = await api<CandidateSearchResponse>(
+      '/api/v1/employer/candidates/?q=MinExp',
+      { token: employerToken },
+    );
+    expect(missingRes.status).toBe(200);
+    expect(missingRes.data.results.map((r) => r.id)).toContain(expCand.userId);
+
+    // Invalid inputs -> 400
+    for (const invalidValue of ['-1', '-0.5', 'NaN', 'abc', 'Infinity', '-Infinity', '1e309']) {
+      const invalidRes = await api<{ min_experience?: string[] }>(
+        `/api/v1/employer/candidates/?min_experience=${encodeURIComponent(invalidValue)}`,
+        { token: employerToken },
+      );
+      expect(invalidRes.status).toBe(400);
+      expect(invalidRes.data.min_experience).toEqual([
+        'min_experience must be a non-negative number.',
+      ]);
+    }
+  });
+
+  // 18: Deterministic sorting tie-breakers
+  it('18: produces deterministic ordering when candidates share verified counts and first names', async () => {
+    const tag = `SortTie${Date.now()}`;
+    const candZeta = await registerCandidate(`sort_z_${Date.now()}@skilltojob.test`, tag, 'Zeta');
+    const candAlpha = await registerCandidate(`sort_a_${Date.now()}@skilltojob.test`, tag, 'Alpha');
+    const candSame1 = await registerCandidate(`sort_s1_${Date.now()}@skilltojob.test`, tag, 'Mirror');
+    const candSame2 = await registerCandidate(`sort_s2_${Date.now()}@skilltojob.test`, tag, 'Mirror');
+
+    const expectedSameOrder = [candSame1.userId, candSame2.userId].sort((a, b) =>
+      a.localeCompare(b),
+    );
+
+    const res1 = await api<CandidateSearchResponse>(`/api/v1/employer/candidates/?q=${tag}`, {
+      token: employerToken,
+    });
+    const res2 = await api<CandidateSearchResponse>(`/api/v1/employer/candidates/?q=${tag}`, {
+      token: employerToken,
+    });
+
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    const ids1 = res1.data.results.map((r) => r.id);
+    const ids2 = res2.data.results.map((r) => r.id);
+
+    expect(ids1).toEqual([candAlpha.userId, ...expectedSameOrder, candZeta.userId]);
+    expect(ids2).toEqual(ids1);
+  });
+
+  // 19: Candidate visibility & passport lookup by user ID vs profile ID
+  it('19: enforces PUBLIC vs EMPLOYERS_ONLY vs PRIVATE visibility and supports passport lookup by user ID and profile ID', async () => {
+    const uniqueTag = `VisLookup${Date.now()}`;
+    const pubCand = await registerCandidate(
+      `pub_${Date.now()}@skilltojob.test`,
+      uniqueTag,
+      'Public',
+    );
+    const empOnlyCand = await registerCandidate(
+      `emponly_${Date.now()}@skilltojob.test`,
+      uniqueTag,
+      'EmployersOnly',
+    );
+    const privCand = await registerCandidate(
+      `priv_${Date.now()}@skilltojob.test`,
+      uniqueTag,
+      'Private',
+    );
+    const inactiveCand = await registerCandidate(
+      `inact_${Date.now()}@skilltojob.test`,
+      uniqueTag,
+      'Inactive',
+    );
+
+    await api('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: pubCand.token,
+      body: JSON.stringify({ visibility: 'PUBLIC' }),
+    });
+    const empOnlyPatch = await api<{ id: string }>('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: empOnlyCand.token,
+      body: JSON.stringify({ visibility: 'EMPLOYERS_ONLY' }),
+    });
+    expect(empOnlyPatch.status).toBe(200);
+    const empOnlyProfileId = empOnlyPatch.data.id;
+
+    const privPatch = await api<{ id: string }>('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: privCand.token,
+      body: JSON.stringify({ visibility: 'PRIVATE' }),
+    });
+    expect(privPatch.status).toBe(200);
+    const privProfileId = privPatch.data.id;
+
+    const inactiveUserRec = store.users.get(inactiveCand.userId)!;
+    inactiveUserRec.is_active = false;
+
+    // Discovery returns PUBLIC and EMPLOYERS_ONLY, excludes PRIVATE and inactive
+    const discoveryRes = await api<CandidateSearchResponse>(
+      `/api/v1/employer/candidates/?q=${uniqueTag}`,
+      { token: employerToken },
+    );
+    expect(discoveryRes.status).toBe(200);
+    const discoveredIds = discoveryRes.data.results.map((r) => r.id);
+    expect(discoveredIds).toContain(pubCand.userId);
+    expect(discoveredIds).toContain(empOnlyCand.userId);
+    expect(discoveredIds).not.toContain(privCand.userId);
+    expect(discoveredIds).not.toContain(inactiveCand.userId);
+
+    // Passport lookup by user ID and by profile ID return identical sanitized passport
+    const passByUserId = await api<EmployerPassportResponse>(
+      `/api/v1/employer/candidates/${empOnlyCand.userId}/passport/`,
+      { token: employerToken },
+    );
+    expect(passByUserId.status).toBe(200);
+    expect(passByUserId.data.profile.candidate_id).toBe(empOnlyCand.userId);
+    expect(passByUserId.data.profile.visibility).toBe('EMPLOYERS_ONLY');
+
+    const passByProfileId = await api<EmployerPassportResponse>(
+      `/api/v1/employer/candidates/${empOnlyProfileId}/passport/`,
+      { token: employerToken },
+    );
+    expect(passByProfileId.status).toBe(200);
+    expect(passByProfileId.data).toEqual(passByUserId.data);
+
+    // Non-candidate (employer user ID), nonexistent, private (user/profile ID), and inactive return 404
+    const employerUser = Array.from(store.users.values()).find((u) => u.role === 'EMPLOYER')!;
+    for (const blockedId of [
+      privCand.userId,
+      privProfileId,
+      inactiveCand.userId,
+      employerUser.id,
+      'nonexistent-candidate-id',
+    ]) {
+      const blockedRes = await api<{ detail: string }>(
+        `/api/v1/employer/candidates/${blockedId}/passport/`,
+        { token: employerToken },
+      );
+      expect(blockedRes.status).toBe(404);
+      expect(blockedRes.data.detail).toBe('Candidate not found.');
+    }
+  });
+
+  // 20: Combined filters and invalid filter error contracts
+  it('20: supports combined discovery filters and returns 400 on invalid filter parameters', async () => {
+    const tag = `ComboFilter${Date.now()}`;
+    const matchingCand = await registerCandidate(
+      `combo_match_${Date.now()}@skilltojob.test`,
+      tag,
+      'Match',
+    );
+    const lowerExpCand = await registerCandidate(
+      `combo_low_${Date.now()}@skilltojob.test`,
+      tag,
+      'LowExp',
+    );
+
+    await api('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: matchingCand.token,
+      body: JSON.stringify({
+        availability_status: 'ACTIVELY_LOOKING',
+        years_of_experience: 6,
+      }),
+    });
+    await api('/api/v1/candidate/profile/', {
+      method: 'PATCH',
+      token: lowerExpCand.token,
+      body: JSON.stringify({
+        availability_status: 'ACTIVELY_LOOKING',
+        years_of_experience: 1,
+      }),
+    });
+
+    const expAssm = await createMcqAssessment({
+      title: `Combo Expert ${Date.now()}`,
+      skillIds: [SKILL_TYPESCRIPT, SKILL_REACT],
+      difficulty: 'EXPERT',
+    });
+    await passAssessment({
+      assessmentId: expAssm.assessmentId,
+      taskId: expAssm.taskId,
+      candidateToken: matchingCand.token,
+    });
+    await passAssessment({
+      assessmentId: expAssm.assessmentId,
+      taskId: expAssm.taskId,
+      candidateToken: lowerExpCand.token,
+    });
+
+    const comboRes = await api<CandidateSearchResponse>(
+      `/api/v1/employer/candidates/?q=${tag}&skills=${SKILL_TYPESCRIPT},${SKILL_REACT}&skill_match=all&availability=ACTIVELY_LOOKING&min_experience=4&difficulty=EXPERT`,
+      { token: employerToken },
+    );
+    expect(comboRes.status).toBe(200);
+    expect(comboRes.data.results.map((r) => r.id)).toEqual([matchingCand.userId]);
+
+    // Invalid filter values preserve 400 contracts
+    const badSkillMatch = await api<{ skill_match?: string[] }>(
+      '/api/v1/employer/candidates/?skill_match=xor',
+      { token: employerToken },
+    );
+    expect(badSkillMatch.status).toBe(400);
+    expect(badSkillMatch.data.skill_match).toBeDefined();
+
+    const badAvailability = await api<{ availability?: string[] }>(
+      '/api/v1/employer/candidates/?availability=FREELANCE',
+      { token: employerToken },
+    );
+    expect(badAvailability.status).toBe(400);
+    expect(badAvailability.data.availability).toBeDefined();
+
+    const badDifficulty = await api<{ difficulty?: string[] }>(
+      '/api/v1/employer/candidates/?difficulty=IMPOSSIBLE',
+      { token: employerToken },
+    );
+    expect(badDifficulty.status).toBe(400);
+    expect(badDifficulty.data.difficulty).toBeDefined();
+  });
 });

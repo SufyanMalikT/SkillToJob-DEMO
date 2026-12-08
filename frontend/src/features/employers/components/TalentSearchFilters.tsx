@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { AssessmentDifficulty, AvailabilityStatus } from '../types';
 import type { SkillCatalogItem } from '../../candidate/types';
+import { AuthApiError } from '../../auth/authApi';
 import { listSkillCatalog } from '../../candidate/candidateApi';
 import { Button } from '../../../components/ui/Button';
 import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
@@ -39,24 +40,58 @@ export function TalentSearchFilters({
   onApplyFilters,
   onResetFilters,
 }: TalentSearchFiltersProps) {
-  const [catalogSkills, setCatalogSkills] = useState<SkillCatalogItem[]>([]);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const hasAdvancedFilters = Boolean(
+    selectedSkillIds.length > 0 || availability || minExperience !== '' || difficulty,
+  );
+  const [catalogReloadTick, setCatalogReloadTick] = useState(0);
+  const [catalogState, setCatalogState] = useState<{
+    tick: number;
+    skills: SkillCatalogItem[];
+    error: string | null;
+  } | null>(null);
+  const [isExpanded, setIsExpanded] = useState(hasAdvancedFilters);
+  const [prevHasAdvancedFilters, setPrevHasAdvancedFilters] = useState(hasAdvancedFilters);
+
+  if (hasAdvancedFilters !== prevHasAdvancedFilters) {
+    setPrevHasAdvancedFilters(hasAdvancedFilters);
+    if (hasAdvancedFilters) {
+      setIsExpanded(true);
+    }
+  }
+
+  const catalogLoading = catalogState?.tick !== catalogReloadTick;
+  const catalogError = catalogState?.tick === catalogReloadTick ? catalogState.error : null;
+  const catalogSkills = catalogState?.tick === catalogReloadTick ? catalogState.skills : [];
 
   useEffect(() => {
     let active = true;
     listSkillCatalog()
       .then((items) => {
         if (active) {
-          setCatalogSkills(items);
+          setCatalogState({
+            tick: catalogReloadTick,
+            skills: items,
+            error: null,
+          });
         }
       })
-      .catch(() => {
-        // Degrades gracefully
+      .catch((err) => {
+        if (active) {
+          const message =
+            err instanceof AuthApiError
+              ? err.message
+              : 'Unable to load skills catalog right now.';
+          setCatalogState({
+            tick: catalogReloadTick,
+            skills: [],
+            error: message,
+          });
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [catalogReloadTick]);
 
   const handleSkillToggle = (skillId: string) => {
     if (selectedSkillIds.includes(skillId)) {
@@ -97,6 +132,8 @@ export function TalentSearchFilters({
           )}
           <button
             type="button"
+            aria-expanded={isExpanded}
+            aria-controls="talent-advanced-filters-drawer"
             onClick={() => setIsExpanded((prev) => !prev)}
             className="rounded-lg border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition hover:border-line-strong"
           >
@@ -106,7 +143,13 @@ export function TalentSearchFilters({
       </div>
 
       {/* Primary search row */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+      <form
+        className="grid grid-cols-1 gap-3 sm:grid-cols-12"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onApplyFilters();
+        }}
+      >
         <div className="sm:col-span-9">
           <label htmlFor="talent-keyword-search" className={labelClassName}>
             Keyword Search
@@ -121,20 +164,18 @@ export function TalentSearchFilters({
           />
         </div>
         <div className="flex items-end sm:col-span-3">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={onApplyFilters}
-            className="w-full"
-          >
+          <Button type="submit" variant="primary" className="w-full">
             Apply Filters
           </Button>
         </div>
-      </div>
+      </form>
 
       {/* Advanced filters drawer */}
       {isExpanded && (
-        <div className="space-y-4 border-t border-line-subtle pt-4">
+        <div
+          id="talent-advanced-filters-drawer"
+          className="space-y-4 border-t border-line-subtle pt-4"
+        >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {/* Availability */}
             <div>
@@ -197,15 +238,20 @@ export function TalentSearchFilters({
           {/* Verified Skills multi-select & Match Mode */}
           <div className="space-y-2 border-t border-line-subtle pt-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className={labelClassName}>
+              <span id="verified-skills-filter-label" className={labelClassName}>
                 Verified Skills Filter (Assessment-Backed Only)
-              </label>
+              </span>
               {selectedSkillIds.length > 0 && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-ink-muted">Match mode:</span>
-                  <div className="inline-flex rounded-lg border border-line-subtle bg-elevated p-0.5">
+                  <div
+                    role="group"
+                    aria-label="Skill match mode"
+                    className="inline-flex rounded-lg border border-line-subtle bg-elevated p-0.5"
+                  >
                     <button
                       type="button"
+                      aria-pressed={skillMatch === 'all'}
                       onClick={() => onSkillMatchChange('all')}
                       className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
                         skillMatch === 'all'
@@ -217,6 +263,7 @@ export function TalentSearchFilters({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={skillMatch === 'any'}
                       onClick={() => onSkillMatchChange('any')}
                       className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
                         skillMatch === 'any'
@@ -231,16 +278,42 @@ export function TalentSearchFilters({
               )}
             </div>
 
-            {catalogSkills.length === 0 ? (
-              <p className="text-xs text-ink-muted">Loading skills catalog...</p>
+            {catalogLoading ? (
+              <p role="status" className="text-xs text-ink-muted">
+                Loading skills catalog...
+              </p>
+            ) : catalogError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-danger/40 bg-status-danger/10 px-3 py-2 text-xs text-rose-200"
+              >
+                <span>{catalogError}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setCatalogReloadTick((prev) => prev + 1);
+                  }}
+                >
+                  Retry loading skills
+                </Button>
+              </div>
+            ) : catalogSkills.length === 0 ? (
+              <p className="text-xs text-ink-muted">No skills available in the catalog yet.</p>
             ) : (
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div
+                role="group"
+                aria-labelledby="verified-skills-filter-label"
+                className="flex flex-wrap gap-2 pt-1"
+              >
                 {catalogSkills.map((skill) => {
                   const isSelected = selectedSkillIds.includes(skill.id);
                   return (
                     <button
                       key={skill.id}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => handleSkillToggle(skill.id)}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                         isSelected

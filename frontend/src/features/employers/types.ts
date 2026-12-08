@@ -39,6 +39,7 @@ export interface EmployerCandidate {
   github_url: string;
   linkedin_url: string;
   portfolio_url: string;
+  is_shortlisted: boolean;
 }
 
 export interface EmployerCandidateSearchResponse {
@@ -47,6 +48,26 @@ export interface EmployerCandidateSearchResponse {
   page_size: number;
   total_pages: number;
   results: EmployerCandidate[];
+}
+
+export interface EmployerShortlistMutationResponse {
+  id: string;
+  candidate_id: string;
+  profile_id: string;
+  created_at: string;
+}
+
+export interface EmployerShortlistCandidate extends EmployerCandidate {
+  is_shortlisted: true;
+  shortlisted_at: string;
+}
+
+export interface EmployerShortlistResponse {
+  count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  results: EmployerShortlistCandidate[];
 }
 
 export interface EmployerPassportProfile {

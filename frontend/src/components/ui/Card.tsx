@@ -1,14 +1,21 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
-interface CardProps extends HTMLAttributes<HTMLDivElement> {
+interface CardProps extends HTMLAttributes<HTMLElement> {
   children: ReactNode;
   className?: string;
   interactive?: boolean;
+  as?: 'div' | 'article' | 'section';
 }
 
-export function Card({ children, className = '', interactive = false, ...props }: CardProps) {
+export function Card({
+  children,
+  className = '',
+  interactive = false,
+  as: Component = 'div',
+  ...props
+}: CardProps) {
   return (
-    <div
+    <Component
       className={`rounded-[var(--radius-panel)] border border-line-subtle bg-surface shadow-[var(--shadow-panel)] ${
         interactive
           ? 'transition-colors duration-200 hover:border-line-strong hover:bg-elevated/80'
@@ -17,6 +24,6 @@ export function Card({ children, className = '', interactive = false, ...props }
       {...props}
     >
       {children}
-    </div>
+    </Component>
   );
 }

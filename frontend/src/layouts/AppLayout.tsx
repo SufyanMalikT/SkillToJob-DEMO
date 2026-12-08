@@ -29,6 +29,12 @@ export function AppLayout() {
               { to: '/candidate/profile', label: 'Candidate Profile' },
             ]
           : []),
+        ...(user.role === 'EMPLOYER'
+          ? [
+              { to: '/employer/talent', label: 'Talent Discovery' },
+              { to: '/employer/shortlist', label: 'Shortlist' },
+            ]
+          : []),
         ...(user.role === 'ADMIN'
           ? [
               { to: '/admin/assessments', label: 'Manage Assessments' },

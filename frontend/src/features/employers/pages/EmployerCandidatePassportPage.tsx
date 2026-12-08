@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
@@ -16,43 +16,89 @@ import { EmployerCertificationsSection } from '../components/EmployerCertificati
 
 export function EmployerCandidatePassportPage() {
   const { candidateId } = useParams<{ candidateId: string }>();
-  const [passport, setPassport] = useState<EmployerCandidatePassport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [isNotFound, setIsNotFound] = useState(false);
+  const location = useLocation();
+  const routeState = location.state as { fromPath?: string; fromSearch?: string } | null;
+  const cameFromShortlist = routeState?.fromPath === '/employer/shortlist';
+  const baseReturnPath = cameFromShortlist ? '/employer/shortlist' : '/employer/talent';
+  const backToReturnPath =
+    typeof routeState?.fromSearch === 'string' && routeState.fromSearch.startsWith('?')
+      ? `${baseReturnPath}${routeState.fromSearch}`
+      : baseReturnPath;
+  const backLabel = cameFromShortlist ? '← Back to Shortlist' : '← Back to Talent Discovery';
+
   const [reloadTick, setReloadTick] = useState(0);
+  const requestKey = `${candidateId ?? ''}:${reloadTick}`;
+  const requestIdRef = useRef(0);
+
+  const [settledState, setSettledState] = useState<{
+    requestKey: string;
+    passport: EmployerCandidatePassport | null;
+    error: string | null;
+    isNotFound: boolean;
+  } | null>(null);
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
+
+  if (requestKey !== prevRequestKey) {
+    setPrevRequestKey(requestKey);
+    setSettledState(null);
+  }
+
+  const loading = settledState?.requestKey !== requestKey;
+  const passport = settledState?.requestKey === requestKey ? settledState.passport : null;
+  const error = settledState?.requestKey === requestKey ? settledState.error : null;
+  const isNotFound = settledState?.requestKey === requestKey ? settledState.isNotFound : false;
 
   useEffect(() => {
     let active = true;
+    const requestId = ++requestIdRef.current;
 
     const loadPassport = async () => {
       if (!candidateId) {
-        setError('Missing candidate identifier.');
-        setLoading(false);
+        await Promise.resolve();
+        if (!active || requestId !== requestIdRef.current) return;
+        setSettledState({
+          requestKey,
+          passport: null,
+          error: 'Missing candidate identifier.',
+          isNotFound: false,
+        });
         return;
       }
 
       try {
         const data = await getEmployerCandidatePassport(candidateId);
-        if (!active) return;
-        setPassport(data);
-        setError(null);
-        setIsNotFound(false);
+        if (!active || requestId !== requestIdRef.current) return;
+        setSettledState({
+          requestKey,
+          passport: data,
+          error: null,
+          isNotFound: false,
+        });
       } catch (err) {
-        if (!active) return;
+        if (!active || requestId !== requestIdRef.current) return;
         if (err instanceof AuthApiError) {
           if (err.status === 404) {
-            setIsNotFound(true);
-            setError('Candidate profile not found, private, or inactive.');
+            setSettledState({
+              requestKey,
+              passport: null,
+              error: 'Candidate profile not found, private, or inactive.',
+              isNotFound: true,
+            });
           } else {
-            setError(err.message);
+            setSettledState({
+              requestKey,
+              passport: null,
+              error: err.message,
+              isNotFound: false,
+            });
           }
         } else {
-          setError('Unable to load candidate Skill Passport right now.');
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
+          setSettledState({
+            requestKey,
+            passport: null,
+            error: 'Unable to load candidate Skill Passport right now.',
+            isNotFound: false,
+          });
         }
       }
     };
@@ -62,7 +108,7 @@ export function EmployerCandidatePassportPage() {
     return () => {
       active = false;
     };
-  }, [candidateId, reloadTick]);
+  }, [candidateId, requestKey]);
 
   if (loading) {
     return (
@@ -94,10 +140,10 @@ export function EmployerCandidatePassportPage() {
         </p>
         <div className="mt-5">
           <Link
-            to="/employer/dashboard"
+            to={backToReturnPath}
             className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-accent-bright"
           >
-            ← Return to Talent Discovery
+            {cameFromShortlist ? '← Return to Shortlist' : '← Return to Talent Discovery'}
           </Link>
         </div>
       </Card>
@@ -121,18 +167,16 @@ export function EmployerCandidatePassportPage() {
               variant="secondary"
               size="sm"
               onClick={() => {
-                setLoading(true);
-                setError(null);
                 setReloadTick((prev) => prev + 1);
               }}
             >
               Retry
             </Button>
             <Link
-              to="/employer/dashboard"
+              to={backToReturnPath}
               className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition hover:border-line-strong hover:bg-surface-hover"
             >
-              Back to Search
+              {cameFromShortlist ? 'Back to Shortlist' : 'Back to Search'}
             </Link>
           </div>
         </div>
@@ -142,7 +186,11 @@ export function EmployerCandidatePassportPage() {
 
   return (
     <div className="space-y-8">
-      <EmployerPassportHeader profile={passport.profile} />
+      <EmployerPassportHeader
+        profile={passport.profile}
+        backTo={backToReturnPath}
+        backLabel={backLabel}
+      />
       <EmployerPassportSummaryComponent summary={passport.summary} />
       <EmployerVerifiedSkillsSection items={passport.verified_skills} />
       <EmployerSelfReportedSkillsSection items={passport.self_reported_skills} />

@@ -3,6 +3,8 @@ import type {
   EmployerCandidateSearchFilters,
   EmployerCandidateSearchResponse,
   EmployerCandidatePassport,
+  EmployerShortlistMutationResponse,
+  EmployerShortlistResponse,
 } from './types';
 
 function buildEmployerQueryString(filters: EmployerCandidateSearchFilters = {}): string {
@@ -52,5 +54,40 @@ export function getEmployerCandidatePassport(
   return authenticatedRequest<EmployerCandidatePassport>(
     `/v1/employer/candidates/${encodeURIComponent(candidateId)}/passport/`,
     { method: 'GET' },
+  );
+}
+
+export function getShortlistedCandidates(
+  params: { page?: number; page_size?: number } = {},
+): Promise<EmployerShortlistResponse> {
+  const query = new URLSearchParams();
+  if (params.page && params.page > 1) {
+    query.set('page', String(params.page));
+  }
+  if (params.page_size && params.page_size !== 10) {
+    query.set('page_size', String(params.page_size));
+  }
+  const serialized = query.toString();
+  const queryStr = serialized ? `?${serialized}` : '';
+
+  return authenticatedRequest<EmployerShortlistResponse>(
+    `/v1/employer/shortlist/${queryStr}`,
+    { method: 'GET' },
+  );
+}
+
+export function addCandidateToShortlist(
+  candidateId: string,
+): Promise<EmployerShortlistMutationResponse> {
+  return authenticatedRequest<EmployerShortlistMutationResponse>(
+    `/v1/employer/shortlist/${encodeURIComponent(candidateId)}/`,
+    { method: 'POST' },
+  );
+}
+
+export function removeCandidateFromShortlist(candidateId: string): Promise<void> {
+  return authenticatedRequest<void>(
+    `/v1/employer/shortlist/${encodeURIComponent(candidateId)}/`,
+    { method: 'DELETE' },
   );
 }

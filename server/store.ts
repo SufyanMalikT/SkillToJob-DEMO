@@ -285,6 +285,13 @@ export interface AttemptResponseRecord {
   updated_at: string;
 }
 
+export interface EmployerShortlistRecord {
+  id: string;
+  employer_id: string;
+  candidate_id: string;
+  created_at: string;
+}
+
 export const store = {
   users: new Map<string, UserRecord>(),
   profiles: new Map<string, CandidateProfileRecord>(),
@@ -301,6 +308,7 @@ export const store = {
   submissions: new Map<string, SubmissionRecord>(),
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
   skillEvidence: new Map<string, SkillEvidenceRecord>(),
+  shortlists: new Map<string, EmployerShortlistRecord>(),
   blacklistedRefreshTokens: new Set<string>(),
 };
 

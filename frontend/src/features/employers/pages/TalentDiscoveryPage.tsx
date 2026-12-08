@@ -1,70 +1,196 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { AuthApiError } from '../../auth/authApi';
-import { getEmployerCandidates } from '../employersApi';
-import type { AssessmentDifficulty, AvailabilityStatus, EmployerCandidateSearchResponse } from '../types';
+import { useAuth } from '../../auth/useAuth';
+import {
+  addCandidateToShortlist,
+  getEmployerCandidates,
+  removeCandidateFromShortlist,
+} from '../employersApi';
+import type {
+  AssessmentDifficulty,
+  AvailabilityStatus,
+  EmployerCandidate,
+  EmployerCandidateSearchResponse,
+} from '../types';
 import { CandidateCard } from '../components/CandidateCard';
 import { TalentSearchFilters } from '../components/TalentSearchFilters';
 
+const VALID_AVAILABILITIES = new Set<AvailabilityStatus>([
+  'OPEN_TO_OPPORTUNITIES',
+  'ACTIVELY_LOOKING',
+  'NOT_AVAILABLE',
+]);
+
+const VALID_DIFFICULTIES = new Set<AssessmentDifficulty>([
+  'BEGINNER',
+  'INTERMEDIATE',
+  'ADVANCED',
+  'EXPERT',
+]);
+
+function parseSearchFilters(searchParams: URLSearchParams) {
+  const q = searchParams.get('q')?.trim() ?? '';
+  const skillsRaw = searchParams.get('skills')?.trim() ?? '';
+  const selectedSkillIds = skillsRaw
+    ? skillsRaw
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    : [];
+  const skillMatch: 'all' | 'any' = searchParams.get('skill_match') === 'any' ? 'any' : 'all';
+
+  const rawAvailability = searchParams.get('availability') ?? '';
+  const availability: AvailabilityStatus | '' = VALID_AVAILABILITIES.has(
+    rawAvailability as AvailabilityStatus,
+  )
+    ? (rawAvailability as AvailabilityStatus)
+    : '';
+
+  const rawMinExp = searchParams.get('min_experience');
+  const parsedMinExp = rawMinExp !== null && rawMinExp !== '' ? Number(rawMinExp) : Number.NaN;
+  const minExperience: number | '' =
+    !Number.isNaN(parsedMinExp) && parsedMinExp >= 0 ? parsedMinExp : '';
+
+  const rawDifficulty = searchParams.get('difficulty') ?? '';
+  const difficulty: AssessmentDifficulty | '' = VALID_DIFFICULTIES.has(
+    rawDifficulty as AssessmentDifficulty,
+  )
+    ? (rawDifficulty as AssessmentDifficulty)
+    : '';
+
+  const rawPage = Number(searchParams.get('page'));
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+
+  return {
+    q,
+    skills: selectedSkillIds.join(','),
+    selectedSkillIds,
+    skillMatch,
+    availability,
+    minExperience,
+    difficulty,
+    page,
+  };
+}
+
 export function TalentDiscoveryPage() {
-  const [searchInput, setSearchInput] = useState('');
-  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
-  const [skillMatch, setSkillMatch] = useState<'all' | 'any'>('all');
-  const [availability, setAvailability] = useState<AvailabilityStatus | ''>('');
-  const [minExperience, setMinExperience] = useState<number | ''>('');
-  const [difficulty, setDifficulty] = useState<AssessmentDifficulty | ''>('');
-  const [page, setPage] = useState(1);
+  const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const parsed = useMemo(() => parseSearchFilters(searchParams), [searchParams]);
 
-  // Applied filter state triggered upon clicking "Apply Filters" or reset
-  const [appliedQuery, setAppliedQuery] = useState({
-    q: '',
-    skills: '',
-    skill_match: 'all' as 'all' | 'any',
-    availability: '' as AvailabilityStatus | '',
-    min_experience: '' as number | '',
-    difficulty: '' as AssessmentDifficulty | '',
-  });
-
-  const [data, setData] = useState<EmployerCandidateSearchResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState(parsed.q);
+  const [prevAppliedQ, setPrevAppliedQ] = useState(parsed.q);
   const [reloadTick, setReloadTick] = useState(0);
+
+  const queryKey = useMemo(
+    () =>
+      JSON.stringify({
+        q: parsed.q,
+        skills: parsed.skills,
+        skillMatch: parsed.skillMatch,
+        availability: parsed.availability,
+        minExperience: parsed.minExperience,
+        difficulty: parsed.difficulty,
+        page: parsed.page,
+      }),
+    [
+      parsed.q,
+      parsed.skills,
+      parsed.skillMatch,
+      parsed.availability,
+      parsed.minExperience,
+      parsed.difficulty,
+      parsed.page,
+    ],
+  );
+  const requestKey = `${queryKey}:${reloadTick}`;
+
+  const [settledState, setSettledState] = useState<{
+    requestKey: string;
+    data: EmployerCandidateSearchResponse | null;
+    error: string | null;
+  } | null>(null);
+
+  const [shortlistPendingIds, setShortlistPendingIds] = useState<Record<string, boolean>>({});
+  const [shortlistErrorsState, setShortlistErrorsState] = useState<{
+    requestKey: string;
+    errors: Record<string, string>;
+  }>({ requestKey, errors: {} });
+
+  const pendingShortlistRef = useRef<Set<string>>(new Set());
+  const requestIdRef = useRef(0);
+
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
+
+  if (parsed.q !== prevAppliedQ) {
+    setPrevAppliedQ(parsed.q);
+    setSearchInput(parsed.q);
+  }
+  if (requestKey !== prevRequestKey) {
+    setPrevRequestKey(requestKey);
+    setSettledState(null);
+  }
+
+  const loading = settledState?.requestKey !== requestKey;
+  const data = settledState?.requestKey === requestKey ? settledState.data : null;
+  const error = settledState?.requestKey === requestKey ? settledState.error : null;
+  const shortlistErrors =
+    shortlistErrorsState.requestKey === requestKey ? shortlistErrorsState.errors : {};
 
   useEffect(() => {
     let active = true;
+    const requestId = ++requestIdRef.current;
 
     const fetchCandidates = async () => {
       try {
         const response = await getEmployerCandidates({
-          q: appliedQuery.q,
-          skills: appliedQuery.skills,
-          skill_match: appliedQuery.skill_match,
-          availability: appliedQuery.availability,
-          min_experience: appliedQuery.min_experience,
-          difficulty: appliedQuery.difficulty,
-          page,
+          q: parsed.q,
+          skills: parsed.skills,
+          skill_match: parsed.skillMatch,
+          availability: parsed.availability,
+          min_experience: parsed.minExperience,
+          difficulty: parsed.difficulty,
+          page: parsed.page,
           page_size: 10,
         });
-        if (!active) {
+        if (!active || requestId !== requestIdRef.current) {
           return;
         }
-        setData(response);
-        setError(null);
+
+        const maxValidPage = Math.max(1, response.total_pages || 1);
+        if (parsed.page > maxValidPage) {
+          const fallbackParams = new URLSearchParams(searchParams);
+          if (maxValidPage > 1) {
+            fallbackParams.set('page', String(maxValidPage));
+          } else {
+            fallbackParams.delete('page');
+          }
+          setSearchParams(fallbackParams, { replace: true });
+          return;
+        }
+
+        setSettledState({
+          requestKey,
+          data: response,
+          error: null,
+        });
       } catch (err) {
-        if (!active) {
+        if (!active || requestId !== requestIdRef.current) {
           return;
         }
-        if (err instanceof AuthApiError) {
-          setError(err.message);
-        } else {
-          setError('Unable to load talent discovery results right now.');
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
+        const message =
+          err instanceof AuthApiError
+            ? err.message
+            : 'Unable to load talent discovery results right now.';
+        setSettledState({
+          requestKey,
+          data: null,
+          error: message,
+        });
       }
     };
 
@@ -73,48 +199,153 @@ export function TalentDiscoveryPage() {
     return () => {
       active = false;
     };
-  }, [appliedQuery, page, reloadTick]);
+  }, [
+    parsed.q,
+    parsed.skills,
+    parsed.skillMatch,
+    parsed.availability,
+    parsed.minExperience,
+    parsed.difficulty,
+    parsed.page,
+    requestKey,
+    searchParams,
+    setSearchParams,
+  ]);
+
+  const updateSearchParams = (updates: {
+    q?: string;
+    skills?: string;
+    skill_match?: 'all' | 'any';
+    availability?: AvailabilityStatus | '';
+    min_experience?: number | '';
+    difficulty?: AssessmentDifficulty | '';
+    page?: number;
+  }) => {
+    const next = new URLSearchParams(searchParams);
+
+    if (updates.q !== undefined) {
+      if (updates.q) next.set('q', updates.q);
+      else next.delete('q');
+    }
+    if (updates.skills !== undefined) {
+      if (updates.skills) next.set('skills', updates.skills);
+      else next.delete('skills');
+    }
+    if (updates.skill_match !== undefined) {
+      if (updates.skill_match === 'any') next.set('skill_match', 'any');
+      else next.delete('skill_match');
+    }
+    if (updates.availability !== undefined) {
+      if (updates.availability) next.set('availability', updates.availability);
+      else next.delete('availability');
+    }
+    if (updates.min_experience !== undefined) {
+      if (updates.min_experience !== '') next.set('min_experience', String(updates.min_experience));
+      else next.delete('min_experience');
+    }
+    if (updates.difficulty !== undefined) {
+      if (updates.difficulty) next.set('difficulty', updates.difficulty);
+      else next.delete('difficulty');
+    }
+    if (updates.page !== undefined) {
+      if (updates.page > 1) next.set('page', String(updates.page));
+      else next.delete('page');
+    }
+
+    if (next.toString() === searchParams.toString()) {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams(next);
+    }
+  };
 
   const handleApplyFilters = () => {
-    setLoading(true);
-    setError(null);
-    setPage(1);
-    setAppliedQuery({
-      q: searchInput.trim(),
-      skills: selectedSkillIds.join(','),
-      skill_match: skillMatch,
-      availability,
-      min_experience: minExperience,
-      difficulty,
-    });
+    updateSearchParams({ q: searchInput.trim(), page: 1 });
   };
 
   const handleResetFilters = () => {
-    setLoading(true);
-    setError(null);
     setSearchInput('');
-    setSelectedSkillIds([]);
-    setSkillMatch('all');
-    setAvailability('');
-    setMinExperience('');
-    setDifficulty('');
-    setPage(1);
-    setAppliedQuery({
-      q: '',
-      skills: '',
-      skill_match: 'all',
-      availability: '',
-      min_experience: '',
-      difficulty: '',
+    if (searchParams.toString() === '') {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams({});
+    }
+  };
+
+  const canManageShortlist = user?.role === 'EMPLOYER';
+
+  const handleToggleShortlist = async (candidate: EmployerCandidate) => {
+    const candidateId = candidate.id;
+    if (pendingShortlistRef.current.has(candidateId)) {
+      return;
+    }
+
+    const mutationRequestKey = requestKey;
+    pendingShortlistRef.current.add(candidateId);
+    setShortlistPendingIds((prev) => ({ ...prev, [candidateId]: true }));
+    setShortlistErrorsState((prev) => {
+      const baseErrors = prev.requestKey === mutationRequestKey ? prev.errors : {};
+      if (!baseErrors[candidateId]) {
+        return prev.requestKey === mutationRequestKey
+          ? prev
+          : { requestKey: mutationRequestKey, errors: {} };
+      }
+      const nextErrors = { ...baseErrors };
+      delete nextErrors[candidateId];
+      return { requestKey: mutationRequestKey, errors: nextErrors };
     });
+
+    const targetShortlisted = !candidate.is_shortlisted;
+
+    try {
+      if (targetShortlisted) {
+        await addCandidateToShortlist(candidateId);
+      } else {
+        await removeCandidateFromShortlist(candidateId);
+      }
+
+      setSettledState((prev) => {
+        if (!prev || prev.requestKey !== mutationRequestKey || !prev.data) {
+          return prev;
+        }
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            results: prev.data.results.map((item) =>
+              item.id === candidateId ? { ...item, is_shortlisted: targetShortlisted } : item,
+            ),
+          },
+        };
+      });
+    } catch (err) {
+      const message =
+        err instanceof AuthApiError
+          ? err.message
+          : `Unable to ${targetShortlisted ? 'add candidate to' : 'remove candidate from'} shortlist.`;
+      setShortlistErrorsState((prev) => {
+        const baseErrors = prev.requestKey === mutationRequestKey ? prev.errors : {};
+        return {
+          requestKey: mutationRequestKey,
+          errors: { ...baseErrors, [candidateId]: message },
+        };
+      });
+    } finally {
+      pendingShortlistRef.current.delete(candidateId);
+      setShortlistPendingIds((prev) => {
+        const next = { ...prev };
+        delete next[candidateId];
+        return next;
+      });
+    }
   };
 
   const hasActiveFilters = Boolean(
-    appliedQuery.q ||
-      appliedQuery.skills ||
-      appliedQuery.availability ||
-      appliedQuery.min_experience !== '' ||
-      appliedQuery.difficulty,
+    parsed.q ||
+      parsed.skills ||
+      parsed.availability ||
+      parsed.minExperience !== '' ||
+      parsed.difficulty,
   );
 
   return (
@@ -146,35 +377,25 @@ export function TalentDiscoveryPage() {
       <TalentSearchFilters
         searchQuery={searchInput}
         onSearchChange={setSearchInput}
-        selectedSkillIds={selectedSkillIds}
+        selectedSkillIds={parsed.selectedSkillIds}
         onSkillsChange={(ids) => {
-          setSelectedSkillIds(ids);
-          setPage(1);
-          setAppliedQuery((prev) => ({ ...prev, skills: ids.join(',') }));
+          updateSearchParams({ skills: ids.join(','), page: 1 });
         }}
-        skillMatch={skillMatch}
+        skillMatch={parsed.skillMatch}
         onSkillMatchChange={(match) => {
-          setSkillMatch(match);
-          setPage(1);
-          setAppliedQuery((prev) => ({ ...prev, skill_match: match }));
+          updateSearchParams({ skill_match: match, page: 1 });
         }}
-        availability={availability}
+        availability={parsed.availability}
         onAvailabilityChange={(av) => {
-          setAvailability(av);
-          setPage(1);
-          setAppliedQuery((prev) => ({ ...prev, availability: av }));
+          updateSearchParams({ availability: av, page: 1 });
         }}
-        minExperience={minExperience}
+        minExperience={parsed.minExperience}
         onMinExperienceChange={(exp) => {
-          setMinExperience(exp);
-          setPage(1);
-          setAppliedQuery((prev) => ({ ...prev, min_experience: exp }));
+          updateSearchParams({ min_experience: exp, page: 1 });
         }}
-        difficulty={difficulty}
+        difficulty={parsed.difficulty}
         onDifficultyChange={(diff) => {
-          setDifficulty(diff);
-          setPage(1);
-          setAppliedQuery((prev) => ({ ...prev, difficulty: diff }));
+          updateSearchParams({ difficulty: diff, page: 1 });
         }}
         onApplyFilters={handleApplyFilters}
         onResetFilters={handleResetFilters}
@@ -190,8 +411,6 @@ export function TalentDiscoveryPage() {
               variant="secondary"
               size="sm"
               onClick={() => {
-                setLoading(true);
-                setError(null);
                 setReloadTick((prev) => prev + 1);
               }}
             >
@@ -203,7 +422,11 @@ export function TalentDiscoveryPage() {
 
       {/* Loading state */}
       {loading ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div
+          className="grid grid-cols-1 gap-5 md:grid-cols-2"
+          role="status"
+          aria-label="Loading talent discovery results"
+        >
           {[0, 1, 2, 3].map((slot) => (
             <Card key={slot} className="space-y-4 p-6">
               <Skeleton className="h-6 w-3/4" />
@@ -220,14 +443,21 @@ export function TalentDiscoveryPage() {
         <>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {data.results.map((candidate) => (
-              <CandidateCard key={candidate.id} candidate={candidate} />
+              <CandidateCard
+                key={candidate.id}
+                candidate={candidate}
+                onToggleShortlist={canManageShortlist ? handleToggleShortlist : undefined}
+                shortlistPending={Boolean(shortlistPendingIds[candidate.id])}
+                shortlistError={shortlistErrors[candidate.id] ?? null}
+              />
             ))}
           </div>
 
           {/* Pagination */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
             <p className="text-xs text-ink-muted">
-              Page {data.page} of {data.total_pages} ({data.count} total candidate{data.count === 1 ? '' : 's'})
+              Page {data.page} of {data.total_pages} ({data.count} total candidate
+              {data.count === 1 ? '' : 's'})
             </p>
             <div className="flex items-center gap-2">
               <Button
@@ -235,8 +465,7 @@ export function TalentDiscoveryPage() {
                 size="sm"
                 disabled={data.page <= 1}
                 onClick={() => {
-                  setLoading(true);
-                  setPage((prev) => Math.max(1, prev - 1));
+                  updateSearchParams({ page: Math.max(1, parsed.page - 1) });
                 }}
               >
                 Previous
@@ -246,8 +475,7 @@ export function TalentDiscoveryPage() {
                 size="sm"
                 disabled={data.page >= data.total_pages}
                 onClick={() => {
-                  setLoading(true);
-                  setPage((prev) => prev + 1);
+                  updateSearchParams({ page: parsed.page + 1 });
                 }}
               >
                 Next
