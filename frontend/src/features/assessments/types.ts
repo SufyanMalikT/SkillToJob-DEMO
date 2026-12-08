@@ -1,0 +1,218 @@
+export type AssessmentDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
+export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
+export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
+export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED';
+
+export interface SkillSummary {
+  id: string;
+  name: string;
+  category: string;
+}
+
+export interface TaskOption {
+  id: string;
+  text: string;
+}
+
+export interface EvaluationCriterion {
+  id: string;
+  task?: string;
+  title: string;
+  description: string;
+  max_points: number;
+  order: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CandidateTask {
+  id: string;
+  title: string;
+  prompt: string;
+  task_type: TaskType;
+  order: number;
+  points: number;
+  options: TaskOption[];
+  criteria: EvaluationCriterion[];
+}
+
+export interface CandidateAssessmentSummary {
+  id: string;
+  title: string;
+  slug: string;
+  description: string;
+  skills: SkillSummary[];
+  difficulty: AssessmentDifficulty;
+  duration_minutes: number;
+  max_attempts: number;
+  passing_score: number;
+  status: AssessmentStatus;
+  task_count: number;
+  attempts_used: number;
+  active_attempt_id: string | null;
+  published_at: string | null;
+}
+
+export interface CandidateAssessmentDetail extends CandidateAssessmentSummary {
+  instructions: string;
+  tasks: CandidateTask[];
+}
+
+export interface AttemptResponse {
+  id: string;
+  attempt: string;
+  task_id: string;
+  response_text: string;
+  selected_option_id: string;
+  last_saved_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubmissionTaskSnapshot {
+  task_id: string;
+  task_title: string;
+  task_type: TaskType;
+  order: number;
+  max_points: number;
+  response_text: string;
+  selected_option_id: string;
+  selected_option_text: string | null;
+  is_answered: boolean;
+  evaluation_status: 'AUTO_SCORED' | 'PENDING_EVALUATION';
+  score: number | null;
+  is_correct: boolean | null;
+}
+
+export interface AssessmentSubmission {
+  id: string;
+  attempt_id: string;
+  assessment_id: string;
+  assessment_title: string;
+  candidate_id: string;
+  attempt_number: number;
+  status: SubmissionStatus;
+  submitted_at: string;
+  passing_score: number;
+  objective_score: number;
+  objective_max_points: number;
+  objective_percentage: number | null;
+  manual_max_points: number;
+  total_max_points: number;
+  requires_manual_evaluation: boolean;
+  pending_manual_tasks: number;
+  answered_tasks: number;
+  total_tasks: number;
+  passed: boolean | null;
+  responses_snapshot: SubmissionTaskSnapshot[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssessmentAttempt {
+  id: string;
+  assessment: string;
+  assessment_title: string;
+  candidate: string;
+  attempt_number: number;
+  status: AttemptStatus;
+  started_at: string;
+  expires_at: string;
+  responses: AttemptResponse[];
+  submission?: AssessmentSubmission | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaveAttemptResponsePayload {
+  task_id: string;
+  response_text?: string;
+  selected_option_id?: string;
+}
+
+export interface AdminTaskConfig {
+  options?: TaskOption[];
+  correct_option_id?: string;
+  [key: string]: unknown;
+}
+
+export interface AdminTask {
+  id: string;
+  assessment: string;
+  title: string;
+  prompt: string;
+  task_type: TaskType;
+  order: number;
+  points: number;
+  config: AdminTaskConfig;
+  criteria: EvaluationCriterion[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminAssessmentSummary {
+  id: string;
+  title: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  skills: SkillSummary[];
+  difficulty: AssessmentDifficulty;
+  duration_minutes: number;
+  max_attempts: number;
+  passing_score: number;
+  status: AssessmentStatus;
+  task_count: number;
+  attempt_count: number;
+  published_at: string | null;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminAssessmentDetail extends AdminAssessmentSummary {
+  tasks: AdminTask[];
+}
+
+export interface AdminAssessmentPayload {
+  title: string;
+  description: string;
+  instructions: string;
+  skill_ids: string[];
+  difficulty: AssessmentDifficulty;
+  duration_minutes: number;
+  max_attempts: number;
+  passing_score: number;
+}
+
+export interface AdminTaskPayload {
+  title: string;
+  prompt: string;
+  task_type: TaskType;
+  order: number;
+  points: number;
+  config: AdminTaskConfig;
+}
+
+export interface AdminCriterionPayload {
+  title: string;
+  description: string;
+  max_points: number;
+  order: number;
+}
+
+export interface PaginatedResponse<T> {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+}
+
+export interface AssessmentFilterParams {
+  search?: string;
+  skill?: string;
+  difficulty?: AssessmentDifficulty | '';
+  page?: number;
+  status?: AssessmentStatus | '';
+}

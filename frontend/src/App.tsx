@@ -1,0 +1,71 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './features/auth/AuthContext';
+import { GuestOnlyRoute } from './features/auth/components/GuestOnlyRoute';
+import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
+import { RoleRoute } from './features/auth/components/RoleRoute';
+import { AdminDashboardPage } from './features/auth/pages/AdminDashboardPage';
+import { CandidateDashboardPage } from './features/auth/pages/CandidateDashboardPage';
+import { EmployerDashboardPage } from './features/auth/pages/EmployerDashboardPage';
+import { LoginPage } from './features/auth/pages/LoginPage';
+import { ProfilePage } from './features/auth/pages/ProfilePage';
+import { RegisterPage } from './features/auth/pages/RegisterPage';
+import { UnauthorizedPage } from './features/auth/pages/UnauthorizedPage';
+import { AdminAssessmentsPage } from './features/assessments/pages/AdminAssessmentsPage';
+import { AssessmentAttemptPage } from './features/assessments/pages/AssessmentAttemptPage';
+import { AssessmentDetailPage } from './features/assessments/pages/AssessmentDetailPage';
+import { AssessmentDiscoveryPage } from './features/assessments/pages/AssessmentDiscoveryPage';
+import { CandidateProfilePage } from './features/candidate/pages/CandidateProfilePage';
+import { HomePage } from './features/landing/pages/HomePage';
+import { AppLayout } from './layouts/AppLayout';
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomePage />} />
+
+      <Route element={<GuestOnlyRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+      </Route>
+
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/unauthorized" element={<UnauthorizedPage />} />
+
+          <Route element={<RoleRoute allowedRoles={['CANDIDATE']} />}>
+            <Route path="/candidate/dashboard" element={<CandidateDashboardPage />} />
+            <Route path="/candidate/profile" element={<CandidateProfilePage />} />
+            <Route path="/assessments" element={<AssessmentDiscoveryPage />} />
+            <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
+            <Route path="/assessments/:id/attempt" element={<AssessmentAttemptPage />} />
+            <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
+          </Route>
+
+          <Route element={<RoleRoute allowedRoles={['EMPLOYER']} />}>
+            <Route path="/employer/dashboard" element={<EmployerDashboardPage />} />
+          </Route>
+
+          <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>
+            <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/assessments" element={<AdminAssessmentsPage />} />
+          </Route>
+        </Route>
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
+
+export default App;

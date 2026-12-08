@@ -1,0 +1,115 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Core Backgrounds & Surfaces */
+  --color-canvas: #060d1b;
+  --color-subtle: #091224;
+  --color-surface: #0c172b;
+  --color-elevated: #12213b;
+  --color-surface-hover: #172a4a;
+
+  /* Typography */
+  --color-ink-primary: #f8fafc;
+  --color-ink-secondary: #cbd5e1;
+  --color-ink-muted: #94a3b8;
+
+  /* Brand & Accent Colors */
+  --color-accent-primary: #06b6d4;
+  --color-accent-bright: #22d3ee;
+  --color-accent-teal: #14b8a6;
+
+  /* Semantic Status Colors */
+  --color-status-verified: #10b981;
+  --color-status-self-reported: #f59e0b;
+  --color-status-danger: #f43f5e;
+
+  /* Borders */
+  --color-line-subtle: rgba(148, 163, 184, 0.16);
+  --color-line-strong: rgba(34, 211, 238, 0.35);
+
+  /* Radii & Shadows */
+  --radius-panel: 0.875rem;
+  --radius-control: 0.625rem;
+  --shadow-panel: 0 18px 45px -24px rgba(2, 6, 23, 0.85);
+  --shadow-glow: 0 0 40px -12px rgba(6, 182, 212, 0.32);
+}
+
+:root {
+  color-scheme: dark;
+  --duration-fast: 150ms;
+  --duration-base: 250ms;
+  --duration-slow: 500ms;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+}
+
+html,
+body {
+  overflow-x: clip;
+  background-color: var(--color-canvas);
+  color: var(--color-ink-primary);
+  font-family: var(--font-sans);
+}
+
+/* Consistent high-contrast focus ring across interactive controls */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent-bright);
+  outline-offset: 2px;
+}
+
+dialog:modal,
+dialog::backdrop {
+  overscroll-behavior: contain;
+}
+
+/* Reusable subtle entrance & float animations gated behind motion preference */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes gentle-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.animate-fade-up {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-fade-up {
+    animation: fade-up var(--duration-slow) cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-gentle-pulse {
+    animation: gentle-pulse 4s ease-in-out infinite;
+  }
+}
+
+/* Subtle technical grid background texture */
+.bg-network-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}

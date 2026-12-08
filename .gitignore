@@ -1,0 +1,57 @@
+# ==============================================================================
+# Global Skill-To-Job OS — Consolidated Repository .gitignore
+# ==============================================================================
+
+# Environment files (keep all .env.example files tracked)
+.env
+.env.*
+!.env.example
+*.local
+
+# Python virtual environments & caches
+env/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local databases (PostgreSQL is used; do not commit local SQLite/dumps)
+*.sqlite3
+*.sqlite3-journal
+
+# Backend media uploads & collected static files
+backend/media/
+backend/staticfiles/
+
+# Node.js & Frontend build output
+node_modules/
+dist/
+dist-ssr/
+.eslintcache
+*.tsbuildinfo
+
+# Test & coverage artifacts
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+coverage/
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Operating system & temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+*.log
+logs/
+tmp/
+temp/
