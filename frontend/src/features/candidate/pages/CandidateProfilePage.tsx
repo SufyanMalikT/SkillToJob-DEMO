@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { AuthApiError } from '../../auth/authApi';
@@ -31,6 +32,7 @@ export function CandidateProfilePage() {
   const [skills, setSkills] = useState<CandidateSkill[]>([]);
   const [catalog, setCatalog] = useState<SkillCatalogItem[]>([]);
   const [certifications, setCertifications] = useState<Certification[]>([]);
+  const inRouter = useInRouterContext();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -108,17 +110,34 @@ export function CandidateProfilePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
-          Candidate Record
-        </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink-primary">
-          Candidate Profile
-        </h1>
-        <p className="mt-1 text-sm text-ink-secondary">
-          Manage your professional overview, education, experience, self-reported skills, and
-          credentials.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
+            Candidate Record
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink-primary">
+            Candidate Profile
+          </h1>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Manage your professional overview, education, experience, self-reported skills, and
+            credentials.
+          </p>
+        </div>
+        {inRouter ? (
+          <Link
+            to="/candidate/passport"
+            className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition hover:border-line-strong"
+          >
+            View Skill Passport
+          </Link>
+        ) : (
+          <a
+            href="/candidate/passport"
+            className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition hover:border-line-strong"
+          >
+            View Skill Passport
+          </a>
+        )}
       </div>
 
       <ProfileOverviewSection profile={profile} onUpdated={setProfile} />

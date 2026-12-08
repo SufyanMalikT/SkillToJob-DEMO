@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
   nowIso,
+  recordVerifiedSkillEvidence,
   slugify,
   store,
   verifyMatchingCandidateSkills,
@@ -193,6 +194,7 @@ function findSubmissionByAttemptId(attemptId: string): SubmissionRecord | undefi
 function serializeSubmission(submission: SubmissionRecord): SubmissionRecord {
   return {
     ...submission,
+    assessment_skill_ids: [...submission.assessment_skill_ids],
     evaluation: submission.evaluation
       ? {
           ...submission.evaluation,
@@ -1156,15 +1158,16 @@ assessmentsRouter.post(
       attempt.status = 'SUBMITTED';
       attempt.updated_at = ts;
 
-      if (!requiresManualEvaluation && passed === true) {
-        verifyMatchingCandidateSkills(candidateId, assessment.skillIds, ts);
-      }
+      const assessmentSkillIds = Array.from(
+        new Set(assessment.skillIds.filter((id) => store.skills.has(id))),
+      );
 
       const submission: SubmissionRecord = {
         id: randomUUID(),
         attempt_id: attempt.id,
         assessment_id: assessment.id,
         assessment_title: assessment.title,
+        assessment_skill_ids: assessmentSkillIds,
         candidate_id: candidateId,
         attempt_number: attempt.attempt_number,
         status,
@@ -1193,6 +1196,12 @@ assessmentsRouter.post(
       };
 
       store.submissions.set(submission.id, submission);
+
+      if (!requiresManualEvaluation && passed === true) {
+        recordVerifiedSkillEvidence(submission, assessment, 'AUTO_GRADED', ts);
+        verifyMatchingCandidateSkills(candidateId, assessmentSkillIds, ts);
+      }
+
       res.status(201).json(serializeSubmission(submission));
     } finally {
       submittingAttempts.delete(attempt.id);

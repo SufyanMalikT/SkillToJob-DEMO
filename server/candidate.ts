@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
   getOrCreateCandidateProfile,
+  hasVerifiedSkillEvidence,
   nowIso,
   store,
   type AvailabilityStatus,
@@ -397,9 +398,19 @@ candidateRouter.post('/skills/', (req: AuthenticatedRequest, res: Response) => {
     }
   }
 
+  const validProficiencies = new Set<SkillProficiency>([
+    'BEGINNER',
+    'INTERMEDIATE',
+    'ADVANCED',
+    'EXPERT',
+  ]);
   const proficiency = (typeof body.proficiency_level === 'string'
     ? body.proficiency_level.trim()
     : 'INTERMEDIATE') as SkillProficiency;
+  if (!validProficiencies.has(proficiency)) {
+    res.status(400).json({ proficiency_level: ['Invalid proficiency level choice.'] });
+    return;
+  }
 
   let yearsStr: string | null = null;
   if (body.years_of_experience !== undefined && body.years_of_experience !== null) {
@@ -420,7 +431,7 @@ candidateRouter.post('/skills/', (req: AuthenticatedRequest, res: Response) => {
     skillId: skill.id,
     proficiency_level: proficiency,
     years_of_experience: yearsStr,
-    is_verified: false,
+    is_verified: hasVerifiedSkillEvidence(req.user!.id, skill.id),
     created_at: ts,
     updated_at: ts,
   };

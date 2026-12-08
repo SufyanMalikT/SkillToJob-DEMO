@@ -11,6 +11,27 @@ export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
 export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
+export type EvidenceVerificationSource = 'AUTO_GRADED' | 'ADMIN_EVALUATED';
+
+export interface SkillEvidenceRecord {
+  id: string;
+  candidate_id: string;
+  skill_id: string;
+  assessment_id: string;
+  assessment_title: string;
+  assessment_difficulty: AssessmentDifficulty;
+  submission_id: string;
+  attempt_id: string;
+  attempt_number: number;
+  verification_source: EvidenceVerificationSource;
+  final_score: number;
+  total_max_points: number;
+  final_percentage: number;
+  passing_score: number;
+  submitted_at: string;
+  verified_at: string;
+  created_at: string;
+}
 
 export interface SubmissionTaskSnapshot {
   task_id: string;
@@ -72,6 +93,7 @@ export interface SubmissionRecord {
   attempt_id: string;
   assessment_id: string;
   assessment_title: string;
+  assessment_skill_ids: string[];
   candidate_id: string;
   attempt_number: number;
   status: SubmissionStatus;
@@ -278,6 +300,7 @@ export const store = {
   attemptResponses: new Map<string, AttemptResponseRecord>(),
   submissions: new Map<string, SubmissionRecord>(),
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
+  skillEvidence: new Map<string, SkillEvidenceRecord>(),
   blacklistedRefreshTokens: new Set<string>(),
 };
 
@@ -366,6 +389,81 @@ export function verifyMatchingCandidateSkills(
   }
 
   return { verifiedSkillIds, unmatchedSkillIds };
+}
+
+export function hasVerifiedSkillEvidence(candidateId: string, skillId: string): boolean {
+  for (const ev of store.skillEvidence.values()) {
+    if (ev.candidate_id === candidateId && ev.skill_id === skillId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function recordVerifiedSkillEvidence(
+  submission: SubmissionRecord,
+  assessment: AssessmentRecord | undefined,
+  verificationSource: EvidenceVerificationSource,
+  verifiedAt: string,
+): SkillEvidenceRecord[] {
+  if (submission.passed !== true) {
+    return [];
+  }
+
+  const capturedSkillIds = Array.isArray(submission.assessment_skill_ids)
+    ? submission.assessment_skill_ids
+    : [];
+
+  const createdRecords: SkillEvidenceRecord[] = [];
+  const seenSkillIds = new Set<string>();
+  const resolvedVerifiedAt =
+    verificationSource === 'AUTO_GRADED'
+      ? submission.submitted_at || verifiedAt
+      : submission.reviewed_at || verifiedAt;
+  const createdAt = nowIso();
+
+  for (const skillId of capturedSkillIds) {
+    if (seenSkillIds.has(skillId) || !store.skills.has(skillId)) {
+      continue;
+    }
+    seenSkillIds.add(skillId);
+
+    let alreadyRecorded = false;
+    for (const existing of store.skillEvidence.values()) {
+      if (existing.submission_id === submission.id && existing.skill_id === skillId) {
+        alreadyRecorded = true;
+        break;
+      }
+    }
+    if (alreadyRecorded) {
+      continue;
+    }
+
+    const evidence: SkillEvidenceRecord = {
+      id: randomUUID(),
+      candidate_id: submission.candidate_id,
+      skill_id: skillId,
+      assessment_id: submission.assessment_id,
+      assessment_title: submission.assessment_title || assessment?.title || 'Assessment',
+      assessment_difficulty: assessment?.difficulty ?? 'INTERMEDIATE',
+      submission_id: submission.id,
+      attempt_id: submission.attempt_id,
+      attempt_number: submission.attempt_number,
+      verification_source: verificationSource,
+      final_score: submission.final_score ?? submission.objective_score,
+      total_max_points: submission.total_max_points,
+      final_percentage: submission.final_percentage ?? submission.objective_percentage ?? 0,
+      passing_score: submission.passing_score,
+      submitted_at: submission.submitted_at,
+      verified_at: resolvedVerifiedAt,
+      created_at: createdAt,
+    };
+
+    store.skillEvidence.set(evidence.id, evidence);
+    createdRecords.push(evidence);
+  }
+
+  return createdRecords;
 }
 
 export function findUserByEmail(email: string): UserRecord | undefined {

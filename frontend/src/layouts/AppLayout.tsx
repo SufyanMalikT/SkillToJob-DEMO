@@ -24,6 +24,7 @@ export function AppLayout() {
         { to: dashboardPath, label: 'Dashboard' },
         ...(user.role === 'CANDIDATE'
           ? [
+              { to: '/candidate/passport', label: 'Skill Passport' },
               { to: '/assessments', label: 'Assessments' },
               { to: '/candidate/profile', label: 'Candidate Profile' },
             ]

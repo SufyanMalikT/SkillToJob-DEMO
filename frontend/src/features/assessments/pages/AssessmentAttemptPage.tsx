@@ -641,8 +641,14 @@ export function AssessmentAttemptPage() {
 
           <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line-subtle pt-4">
             <Link
-              to="/assessments"
+              to="/candidate/passport"
               className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-white hover:bg-accent-bright"
+            >
+              View Skill Passport
+            </Link>
+            <Link
+              to="/assessments"
+              className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
             >
               Back to Assessments
             </Link>

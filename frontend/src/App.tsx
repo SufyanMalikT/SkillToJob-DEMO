@@ -16,6 +16,7 @@ import { AssessmentDetailPage } from './features/assessments/pages/AssessmentDet
 import { AssessmentDiscoveryPage } from './features/assessments/pages/AssessmentDiscoveryPage';
 import { CandidateProfilePage } from './features/candidate/pages/CandidateProfilePage';
 import { HomePage } from './features/landing/pages/HomePage';
+import { SkillPassportPage } from './features/passport/pages/SkillPassportPage';
 import { AdminSubmissionDetailPage } from './features/submissions/pages/AdminSubmissionDetailPage';
 import { AdminSubmissionsPage } from './features/submissions/pages/AdminSubmissionsPage';
 import { AppLayout } from './layouts/AppLayout';
@@ -38,6 +39,7 @@ export function AppRoutes() {
           <Route element={<RoleRoute allowedRoles={['CANDIDATE']} />}>
             <Route path="/candidate/dashboard" element={<CandidateDashboardPage />} />
             <Route path="/candidate/profile" element={<CandidateProfilePage />} />
+            <Route path="/candidate/passport" element={<SkillPassportPage />} />
             <Route path="/assessments" element={<AssessmentDiscoveryPage />} />
             <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
             <Route path="/assessments/:id/attempt" element={<AssessmentAttemptPage />} />

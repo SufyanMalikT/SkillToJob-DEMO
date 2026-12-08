@@ -5,6 +5,7 @@ import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import { getSkillsSummary, getTaskCriteria, paginate, serializeCriterion } from './assessments.ts';
 import {
   nowIso,
+  recordVerifiedSkillEvidence,
   store,
   verifyMatchingCandidateSkills,
   type CriterionEvaluationScore,
@@ -121,7 +122,11 @@ function serializeAdminSubmissionDetail(submission: SubmissionRecord) {
       difficulty: assessment?.difficulty ?? 'INTERMEDIATE',
       duration_minutes: assessment?.duration_minutes ?? 0,
       passing_score: submission.passing_score,
-      skills: assessment ? getSkillsSummary(assessment.skillIds) : [],
+      skills: getSkillsSummary(
+        submission.assessment_skill_ids.length > 0
+          ? submission.assessment_skill_ids
+          : (assessment?.skillIds ?? []),
+      ),
     },
     overall_feedback: submission.overall_feedback,
     evaluation,
@@ -492,17 +497,29 @@ evaluationsRouter.post(
           : false;
 
       const ts = nowIso();
+      const reviewer = req.user!;
+      const reviewerName = `${reviewer.first_name} ${reviewer.last_name}`.trim() || reviewer.email;
+
+      submission.status = 'EVALUATED';
+      submission.passed = passed;
+      submission.manual_score = totalManualScore;
+      submission.final_score = finalScore;
+      submission.final_percentage = finalPercentage;
+      submission.reviewer_id = reviewer.id;
+      submission.reviewed_at = ts;
+      submission.overall_feedback = overallFeedback;
+      submission.updated_at = ts;
+
       let verifiedSkillIds: string[] = [];
       let unmatchedAssessmentSkillIds: string[] = [];
 
       if (passed) {
-        const result = verifyMatchingCandidateSkills(candidate.id, assessment.skillIds, ts);
+        const capturedSkillIds = submission.assessment_skill_ids;
+        recordVerifiedSkillEvidence(submission, assessment, 'ADMIN_EVALUATED', ts);
+        const result = verifyMatchingCandidateSkills(candidate.id, capturedSkillIds, ts);
         verifiedSkillIds = result.verifiedSkillIds;
         unmatchedAssessmentSkillIds = result.unmatchedSkillIds;
       }
-
-      const reviewer = req.user!;
-      const reviewerName = `${reviewer.first_name} ${reviewer.last_name}`.trim() || reviewer.email;
 
       const evaluation: SubmissionEvaluationRecord = {
         id: randomUUID(),
@@ -527,16 +544,7 @@ evaluationsRouter.post(
       };
 
       store.evaluations.set(evaluation.id, evaluation);
-      submission.status = 'EVALUATED';
-      submission.passed = passed;
-      submission.manual_score = totalManualScore;
-      submission.final_score = finalScore;
-      submission.final_percentage = finalPercentage;
-      submission.reviewer_id = reviewer.id;
-      submission.reviewed_at = ts;
-      submission.overall_feedback = overallFeedback;
       submission.evaluation = evaluation;
-      submission.updated_at = ts;
 
       res.status(200).json(serializeAdminSubmissionDetail(submission));
     } finally {

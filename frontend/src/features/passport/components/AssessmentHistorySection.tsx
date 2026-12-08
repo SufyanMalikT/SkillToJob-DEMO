@@ -1,0 +1,100 @@
+import { Link } from 'react-router-dom';
+import { SectionHeader } from '../../../components/common/SectionHeader';
+import { Badge } from '../../../components/ui/Badge';
+import { Card } from '../../../components/ui/Card';
+import { formatPassportDate } from '../formatters';
+import type { PassportHistoryItem } from '../types';
+
+interface AssessmentHistorySectionProps {
+  items: PassportHistoryItem[];
+}
+
+function renderStatusBadge(item: PassportHistoryItem) {
+  if (item.status === 'PENDING_EVALUATION') {
+    return <Badge variant="evidence">Pending Evaluation</Badge>;
+  }
+  if (item.passed === true) {
+    return <Badge variant="verified">Passed</Badge>;
+  }
+  if (item.passed === false) {
+    return <Badge variant="self-reported">Not Passed</Badge>;
+  }
+  return <Badge variant="neutral">{item.status}</Badge>;
+}
+
+export function AssessmentHistorySection({ items }: AssessmentHistorySectionProps) {
+  return (
+    <section aria-labelledby="passport-history-heading" className="space-y-4">
+      <SectionHeader
+        eyebrow="Submission Record"
+        title="Assessment History"
+        titleId="passport-history-heading"
+        description="Chronological log of your submitted attempts. Pending evaluations and non-passing attempts never grant verified skill badges."
+      />
+
+      {items.length === 0 ? (
+        <Card className="p-6 text-center">
+          <p className="text-sm font-medium text-ink-primary">No assessment submissions yet</p>
+          <p className="mt-1.5 text-sm text-ink-secondary">
+            Completed assessment attempts will appear here with their evaluation status and scores.
+          </p>
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <ul className="divide-y divide-line-subtle">
+            {items.map((item) => (
+              <li
+                key={item.submission_id}
+                className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h3 className="text-sm font-semibold text-ink-primary">
+                      {item.assessment_title}
+                    </h3>
+                    {renderStatusBadge(item)}
+                  </div>
+                  <p className="text-xs text-ink-muted">
+                    <span className="font-mono tabular-nums">Attempt #{item.attempt_number}</span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono tabular-nums">
+                      Submitted {formatPassportDate(item.submitted_at)}
+                    </span>
+                    {item.skills.length > 0 && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <span>Skills: {item.skills.map((s) => s.name).join(', ')}</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 sm:justify-end">
+                  <div className="text-left sm:text-right">
+                    {item.final_score !== null && item.final_percentage !== null ? (
+                      <p className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
+                        {item.final_score} / {item.total_max_points} pts ({item.final_percentage}%)
+                      </p>
+                    ) : (
+                      <p className="font-mono text-xs text-ink-muted">Awaiting evaluation</p>
+                    )}
+                    <p className="font-mono text-[11px] tabular-nums text-ink-muted">
+                      Passing score: {item.passing_score}%
+                    </p>
+                  </div>
+
+                  <Link
+                    to={`/assessments/${item.assessment_id}/attempt/${item.attempt_id}`}
+                    className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-ink-primary transition-colors hover:border-line-strong hover:bg-surface-hover"
+                  >
+                    View Attempt
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
+  );
+}
