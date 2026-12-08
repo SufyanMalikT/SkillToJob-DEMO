@@ -294,4 +294,134 @@ describe('Admin Assessment Management & Route Protection', () => {
     expect(screen.getByRole('button', { name: 'Archive Assessment' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Add Task' })).not.toBeInTheDocument();
   });
+
+  it('supports assessment search, difficulty filtering, pagination, and inline task editing', async () => {
+    const user = userEvent.setup();
+    setTokens({ access: 'admin-access', refresh: 'admin-refresh' });
+
+    let draftDetail: AdminAssessmentDetail = {
+      id: 'assess-edit',
+      title: 'Draft Editable Assessment',
+      slug: 'draft-editable-assessment',
+      description: 'Editable draft.',
+      instructions: '',
+      skills: [{ id: 'skill-1', name: 'Django', category: 'Backend' }],
+      difficulty: 'BEGINNER',
+      duration_minutes: 30,
+      max_attempts: 3,
+      passing_score: 70,
+      status: 'DRAFT',
+      task_count: 1,
+      attempt_count: 0,
+      published_at: null,
+      archived_at: null,
+      created_at: '2026-12-07T00:00:00Z',
+      updated_at: '2026-12-07T00:00:00Z',
+      tasks: [
+        {
+          id: 'task-edit-1',
+          assessment: 'assess-edit',
+          title: 'Original Task Title',
+          prompt: 'Original prompt text.',
+          task_type: 'PRACTICAL_TEXT',
+          order: 1,
+          points: 20,
+          config: {},
+          criteria: [],
+          created_at: '2026-12-07T00:00:00Z',
+          updated_at: '2026-12-07T00:00:00Z',
+        },
+      ],
+    };
+
+    const page2Item: AdminAssessmentSummary = {
+      ...draftDetail,
+      id: 'assess-page-2',
+      title: 'Page Two Assessment',
+      difficulty: 'EXPERT',
+    };
+
+    const requestedUrls: string[] = [];
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.endsWith('/v1/auth/me/') && method === 'GET') {
+        return jsonResponse(adminUser);
+      }
+      if (url.endsWith('/v1/skills/') && method === 'GET') {
+        return jsonResponse([
+          { id: 'skill-1', name: 'Django', category: 'Backend', description: '' },
+        ]);
+      }
+      if (url.endsWith('/v1/admin/assessments/assess-edit/') && method === 'GET') {
+        return jsonResponse(draftDetail);
+      }
+      if (url.endsWith('/v1/admin/assessments/assess-edit/tasks/task-edit-1/') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as { title: string; points: number };
+        draftDetail = {
+          ...draftDetail,
+          tasks: [{ ...draftDetail.tasks[0], title: body.title, points: body.points }],
+        };
+        return jsonResponse(draftDetail.tasks[0]);
+      }
+      if (url.includes('/v1/admin/assessments/') && method === 'GET') {
+        requestedUrls.push(url);
+        if (url.includes('page=2')) {
+          return jsonResponse({
+            count: 2,
+            page: 2,
+            page_size: 1,
+            total_pages: 2,
+            next: null,
+            previous: '/api/v1/admin/assessments/?page=1',
+            results: [page2Item],
+          });
+        }
+        return jsonResponse({
+          count: 2,
+          page: 1,
+          page_size: 1,
+          total_pages: 2,
+          next: '/api/v1/admin/assessments/?page=2',
+          previous: null,
+          results: [draftDetail],
+        });
+      }
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/admin/assessments']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Draft Editable Assessment')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+
+    // Inline edit task
+    await user.click(screen.getByRole('button', { name: /Draft Editable Assessment/i }));
+    await user.click(await screen.findByRole('button', { name: 'Edit Task' }));
+    const editTitleInput = screen.getByLabelText('Edit Task Title');
+    await user.clear(editTitleInput);
+    await user.type(editTitleInput, 'Refined Task Title');
+    await user.click(screen.getByRole('button', { name: 'Save Task' }));
+    expect(await screen.findByText('Refined Task Title')).toBeInTheDocument();
+
+    // Pagination + filter parameters
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Page Two Assessment')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Filter assessments by difficulty'), 'EXPERT');
+    await user.type(screen.getByLabelText('Search assessments'), 'GraphQL');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+
+    expect(requestedUrls.some((u) => u.includes('difficulty=EXPERT') && u.includes('search=GraphQL'))).toBe(
+      true,
+    );
+  }, 15000);
 });

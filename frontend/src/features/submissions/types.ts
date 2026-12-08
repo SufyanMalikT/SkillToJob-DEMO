@@ -131,7 +131,7 @@ export interface EvaluateSubmissionPayload {
 }
 
 export interface AdminSubmissionFilterParams {
-  status?: '' | 'PENDING_EVALUATION' | 'EVALUATED';
+  status?: '' | 'PENDING_EVALUATION' | 'EVALUATED' | 'AUTO_GRADED';
   search?: string;
   page?: number;
 }

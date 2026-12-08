@@ -129,6 +129,7 @@ export interface UserRecord {
   last_name: string;
   role: UserRole;
   is_active: boolean;
+  token_version: number;
   date_joined: string;
   updated_at: string;
 }
@@ -183,6 +184,7 @@ export interface SkillRecord {
   category: string;
   description: string;
   created_at: string;
+  updated_at: string;
 }
 
 export interface CandidateSkillRecord {
@@ -492,7 +494,7 @@ function seedInitialData(): void {
   const ts = nowIso();
 
   // Seed Skills Catalog
-  const seedSkills: Array<Omit<SkillRecord, 'created_at'>> = [
+  const seedSkills: Array<Omit<SkillRecord, 'created_at' | 'updated_at'>> = [
     {
       id: '11111111-1111-4111-8111-111111111101',
       name: 'TypeScript',
@@ -532,7 +534,7 @@ function seedInitialData(): void {
   ];
 
   for (const s of seedSkills) {
-    store.skills.set(s.id, { ...s, created_at: ts });
+    store.skills.set(s.id, { ...s, created_at: ts, updated_at: ts });
   }
 
   // Seed Demo Users (Candidate, Employer, Admin)
@@ -547,6 +549,7 @@ function seedInitialData(): void {
     last_name: 'Lovelace',
     role: 'CANDIDATE',
     is_active: true,
+    token_version: 0,
     date_joined: ts,
     updated_at: ts,
   });
@@ -580,6 +583,7 @@ function seedInitialData(): void {
     last_name: 'Hopper',
     role: 'EMPLOYER',
     is_active: true,
+    token_version: 0,
     date_joined: ts,
     updated_at: ts,
   });
@@ -593,6 +597,7 @@ function seedInitialData(): void {
     last_name: 'Turing',
     role: 'ADMIN',
     is_active: true,
+    token_version: 0,
     date_joined: ts,
     updated_at: ts,
   });

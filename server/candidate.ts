@@ -579,39 +579,8 @@ skillsRouter.get('/', requireAuth, (req: AuthenticatedRequest, res: Response) =>
   res.status(200).json(items);
 });
 
-skillsRouter.post('/', requireAuth, requireRole('CANDIDATE'), (req: AuthenticatedRequest, res: Response) => {
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const category = typeof body.category === 'string' ? body.category.trim() : '';
-  const description = typeof body.description === 'string' ? body.description : '';
-
-  const errors: Record<string, string[]> = {};
-  if (!name) {
-    errors.name = ['Skill name cannot be blank.'];
-  } else {
-    for (const existing of store.skills.values()) {
-      if (existing.name.toLowerCase() === name.toLowerCase()) {
-        errors.name = ['A skill with this name already exists.'];
-        break;
-      }
-    }
-  }
-  if (!category) {
-    errors.category = ['Category cannot be blank.'];
-  }
-
-  if (Object.keys(errors).length > 0) {
-    res.status(400).json(errors);
-    return;
-  }
-
-  const skill = {
-    id: randomUUID(),
-    name,
-    category,
-    description,
-    created_at: nowIso(),
-  };
-  store.skills.set(skill.id, skill);
-  res.status(201).json(skill);
+skillsRouter.post('/', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  res.status(403).json({
+    detail: 'Canonical skill catalog entries can only be managed by administrators.',
+  });
 });

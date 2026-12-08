@@ -227,6 +227,12 @@ describe('Admin Submission Review Queue & Rubric Scoring', () => {
     expect(screen.getByText('20/20 pts')).toBeInTheDocument();
     expect(screen.getByText('1 task')).toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: 'Auto-Graded' }));
+    expect(screen.getByRole('button', { name: 'Auto-Graded' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
     await user.click(screen.getByRole('button', { name: 'Evaluated' }));
     expect(await screen.findByText('TypeScript State Architecture')).toBeInTheDocument();
     expect(screen.getByText('Evaluated — Passed')).toBeInTheDocument();

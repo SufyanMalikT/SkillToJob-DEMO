@@ -23,6 +23,49 @@ import {
 
 const PAGE_SIZE = 10;
 const submittingAttempts = new Set<string>();
+const VALID_DIFFICULTIES = new Set<AssessmentDifficulty>([
+  'BEGINNER',
+  'INTERMEDIATE',
+  'ADVANCED',
+  'EXPERT',
+]);
+const VALID_TASK_TYPES = new Set<TaskType>([
+  'MULTIPLE_CHOICE',
+  'SHORT_ANSWER',
+  'PRACTICAL_TEXT',
+]);
+
+function validateMultipleChoiceConfig(rawConfig: unknown): {
+  config?: TaskConfig;
+  error?: string;
+} {
+  if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+    return { error: 'Multiple choice tasks require a valid config object.' };
+  }
+  const configObj = rawConfig as TaskConfig;
+  const options = Array.isArray(configObj.options) ? configObj.options : [];
+  if (options.length < 2) {
+    return { error: 'Multiple choice tasks require at least two options.' };
+  }
+  const seen = new Set<string>();
+  const cleanedOptions: Array<{ id: string; text: string }> = [];
+  for (const opt of options) {
+    const optId = String(opt?.id ?? '').trim();
+    const optText = String(opt?.text ?? '').trim();
+    if (!optId || !optText || seen.has(optId)) {
+      return { error: 'Each option must contain unique non-empty id and text.' };
+    }
+    seen.add(optId);
+    cleanedOptions.push({ id: optId, text: optText });
+  }
+  const correctId = String(configObj.correct_option_id ?? '').trim();
+  if (!correctId || !seen.has(correctId)) {
+    return { error: 'correct_option_id must match one of the configured option IDs.' };
+  }
+  return {
+    config: { ...configObj, options: cleanedOptions, correct_option_id: correctId },
+  };
+}
 
 export function getAssessmentTasks(assessmentId: string): AssessmentTaskRecord[] {
   return Array.from(store.tasks.values())
@@ -233,6 +276,7 @@ function serializeAttempt(attempt: AssessmentAttemptRecord) {
 }
 
 export function paginate<T>(items: T[], pageParam: unknown, basePath: string) {
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const page = Math.max(1, Number(pageParam) || 1);
   const start = (page - 1) * PAGE_SIZE;
   const results = items.slice(start, start + PAGE_SIZE);
@@ -240,6 +284,9 @@ export function paginate<T>(items: T[], pageParam: unknown, basePath: string) {
   const hasPrev = page > 1;
   return {
     count: items.length,
+    page,
+    page_size: PAGE_SIZE,
+    total_pages: totalPages,
     next: hasNext ? `${basePath}?page=${page + 1}` : null,
     previous: hasPrev ? `${basePath}?page=${page - 1}` : null,
     results,
@@ -311,17 +358,25 @@ assessmentsRouter.post(
     const title = typeof body.title === 'string' ? body.title.trim() : '';
     const description = typeof body.description === 'string' ? body.description.trim() : '';
     const instructions = typeof body.instructions === 'string' ? body.instructions : '';
-    const difficulty = (typeof body.difficulty === 'string'
-      ? body.difficulty.trim()
-      : 'INTERMEDIATE') as AssessmentDifficulty;
+    const difficultyRaw =
+      body.difficulty === undefined
+        ? 'INTERMEDIATE'
+        : typeof body.difficulty === 'string'
+          ? body.difficulty.trim()
+          : '';
     const durationMinutes = Number(body.duration_minutes ?? 30);
     const maxAttempts = Number(body.max_attempts ?? 3);
     const passingScore = Number(body.passing_score ?? 70);
-    const skillIds = Array.isArray(body.skill_ids) ? body.skill_ids.map(String) : [];
 
     const errors: Record<string, string[]> = {};
     if (!title) errors.title = ['Assessment title cannot be blank.'];
     if (!description) errors.description = ['Assessment description cannot be blank.'];
+    if (body.instructions !== undefined && typeof body.instructions !== 'string') {
+      errors.instructions = ['Instructions must be a string.'];
+    }
+    if (!VALID_DIFFICULTIES.has(difficultyRaw as AssessmentDifficulty)) {
+      errors.difficulty = ['Invalid difficulty choice.'];
+    }
     if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 480) {
       errors.duration_minutes = ['Duration must be between 1 and 480 minutes.'];
     }
@@ -331,6 +386,22 @@ assessmentsRouter.post(
     if (!Number.isInteger(passingScore) || passingScore < 1 || passingScore > 100) {
       errors.passing_score = ['Passing score must be between 1 and 100.'];
     }
+
+    let cleanedSkillIds: string[] = [];
+    if (body.skill_ids !== undefined) {
+      if (!Array.isArray(body.skill_ids)) {
+        errors.skill_ids = ['skill_ids must be an array of canonical skill IDs.'];
+      } else {
+        const deduped = Array.from(new Set(body.skill_ids.map((id) => String(id).trim())));
+        const invalidIds = deduped.filter((id) => !id || !store.skills.has(id));
+        if (invalidIds.length > 0) {
+          errors.skill_ids = ['One or more specified skill IDs do not exist in the catalog.'];
+        } else {
+          cleanedSkillIds = deduped;
+        }
+      }
+    }
+
     if (Object.keys(errors).length > 0) {
       res.status(400).json(errors);
       return;
@@ -343,8 +414,8 @@ assessmentsRouter.post(
       slug: generateUniqueSlug(title),
       description,
       instructions,
-      skillIds: skillIds.filter((id) => store.skills.has(id)),
-      difficulty,
+      skillIds: cleanedSkillIds,
+      difficulty: difficultyRaw as AssessmentDifficulty,
       duration_minutes: durationMinutes,
       max_attempts: maxAttempts,
       passing_score: passingScore,
@@ -392,29 +463,98 @@ assessmentsRouter.patch(
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors: Record<string, string[]> = {};
+
+    let nextTitle = record.title;
     if (body.title !== undefined) {
       const cleaned = typeof body.title === 'string' ? body.title.trim() : '';
       if (!cleaned) errors.title = ['Assessment title cannot be blank.'];
-      else record.title = cleaned;
+      else nextTitle = cleaned;
     }
+
+    let nextDescription = record.description;
     if (body.description !== undefined) {
       const cleaned = typeof body.description === 'string' ? body.description.trim() : '';
       if (!cleaned) errors.description = ['Assessment description cannot be blank.'];
-      else record.description = cleaned;
+      else nextDescription = cleaned;
     }
+
+    let nextInstructions = record.instructions;
+    if (body.instructions !== undefined) {
+      if (typeof body.instructions !== 'string') {
+        errors.instructions = ['Instructions must be a string.'];
+      } else {
+        nextInstructions = body.instructions;
+      }
+    }
+
+    let nextDifficulty = record.difficulty;
+    if (body.difficulty !== undefined) {
+      const diff = typeof body.difficulty === 'string' ? body.difficulty.trim() : '';
+      if (!VALID_DIFFICULTIES.has(diff as AssessmentDifficulty)) {
+        errors.difficulty = ['Invalid difficulty choice.'];
+      } else {
+        nextDifficulty = diff as AssessmentDifficulty;
+      }
+    }
+
+    let nextDuration = record.duration_minutes;
+    if (body.duration_minutes !== undefined) {
+      const num = Number(body.duration_minutes);
+      if (!Number.isInteger(num) || num < 1 || num > 480) {
+        errors.duration_minutes = ['Duration must be between 1 and 480 minutes.'];
+      } else {
+        nextDuration = num;
+      }
+    }
+
+    let nextMaxAttempts = record.max_attempts;
+    if (body.max_attempts !== undefined) {
+      const num = Number(body.max_attempts);
+      if (!Number.isInteger(num) || num < 1 || num > 20) {
+        errors.max_attempts = ['Max attempts must be between 1 and 20.'];
+      } else {
+        nextMaxAttempts = num;
+      }
+    }
+
+    let nextPassingScore = record.passing_score;
+    if (body.passing_score !== undefined) {
+      const num = Number(body.passing_score);
+      if (!Number.isInteger(num) || num < 1 || num > 100) {
+        errors.passing_score = ['Passing score must be between 1 and 100.'];
+      } else {
+        nextPassingScore = num;
+      }
+    }
+
+    let nextSkillIds = record.skillIds;
+    if (body.skill_ids !== undefined) {
+      if (!Array.isArray(body.skill_ids)) {
+        errors.skill_ids = ['skill_ids must be an array of canonical skill IDs.'];
+      } else {
+        const deduped = Array.from(new Set(body.skill_ids.map((id) => String(id).trim())));
+        const invalidIds = deduped.filter((id) => !id || !store.skills.has(id));
+        if (invalidIds.length > 0) {
+          errors.skill_ids = ['One or more specified skill IDs do not exist in the catalog.'];
+        } else {
+          nextSkillIds = deduped;
+        }
+      }
+    }
+
     if (Object.keys(errors).length > 0) {
       res.status(400).json(errors);
       return;
     }
 
-    if (typeof body.instructions === 'string') record.instructions = body.instructions;
-    if (typeof body.difficulty === 'string') record.difficulty = body.difficulty as AssessmentDifficulty;
-    if (body.duration_minutes !== undefined) record.duration_minutes = Number(body.duration_minutes);
-    if (body.max_attempts !== undefined) record.max_attempts = Number(body.max_attempts);
-    if (body.passing_score !== undefined) record.passing_score = Number(body.passing_score);
-    if (Array.isArray(body.skill_ids)) {
-      record.skillIds = body.skill_ids.map(String).filter((id) => store.skills.has(id));
-    }
+    record.title = nextTitle;
+    record.description = nextDescription;
+    record.instructions = nextInstructions;
+    record.difficulty = nextDifficulty;
+    record.duration_minutes = nextDuration;
+    record.max_attempts = nextMaxAttempts;
+    record.passing_score = nextPassingScore;
+    record.skillIds = nextSkillIds;
     record.updated_at = nowIso();
     res.status(200).json(serializeAdminAssessmentDetail(record));
   },
@@ -524,9 +664,12 @@ assessmentsRouter.post(
     const body = (req.body ?? {}) as Record<string, unknown>;
     const title = typeof body.title === 'string' ? body.title.trim() : '';
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-    const taskType = (typeof body.task_type === 'string'
-      ? body.task_type.trim()
-      : 'PRACTICAL_TEXT') as TaskType;
+    const taskTypeRaw =
+      body.task_type === undefined
+        ? 'PRACTICAL_TEXT'
+        : typeof body.task_type === 'string'
+          ? body.task_type.trim()
+          : '';
     const order = Number(body.order ?? 1);
     const points = Number(body.points ?? 10);
     const rawConfig = (body.config ?? {}) as TaskConfig;
@@ -534,36 +677,28 @@ assessmentsRouter.post(
     const errors: Record<string, string[]> = {};
     if (!title) errors.title = ['Task title cannot be blank.'];
     if (!prompt) errors.prompt = ['Task prompt cannot be blank.'];
-
-    const existingTasks = getAssessmentTasks(assessment.id);
-    if (existingTasks.some((t) => t.order === order)) {
+    if (!VALID_TASK_TYPES.has(taskTypeRaw as TaskType)) {
+      errors.task_type = ['Invalid task type choice.'];
+    }
+    if (!Number.isInteger(order) || order < 1) {
+      errors.order = ['Task order must be an integer greater than or equal to 1.'];
+    } else if (getAssessmentTasks(assessment.id).some((t) => t.order === order)) {
       errors.order = ['A task with this order already exists on this assessment.'];
     }
+    if (!Number.isInteger(points) || points < 1 || points > 1000) {
+      errors.points = ['Task points must be an integer between 1 and 1000.'];
+    }
 
-    let normalizedConfig: TaskConfig = rawConfig;
-    if (taskType === 'MULTIPLE_CHOICE') {
-      const options = Array.isArray(rawConfig.options) ? rawConfig.options : [];
-      if (options.length < 2) {
-        errors.config = ['Multiple choice tasks require at least two options.'];
-      } else {
-        const seen = new Set<string>();
-        const cleanedOptions: Array<{ id: string; text: string }> = [];
-        for (const opt of options) {
-          const optId = String(opt?.id ?? '').trim();
-          const optText = String(opt?.text ?? '').trim();
-          if (!optId || !optText || seen.has(optId)) {
-            errors.config = ['Each option must contain unique non-empty id and text.'];
-            break;
-          }
-          seen.add(optId);
-          cleanedOptions.push({ id: optId, text: optText });
-        }
-        const correctId = String(rawConfig.correct_option_id ?? '').trim();
-        if (!errors.config && (!correctId || !seen.has(correctId))) {
-          errors.config = ['correct_option_id must match one of the configured option IDs.'];
-        }
-        normalizedConfig = { ...rawConfig, options: cleanedOptions, correct_option_id: correctId };
+    let normalizedConfig: TaskConfig = {};
+    if (taskTypeRaw === 'MULTIPLE_CHOICE') {
+      const checked = validateMultipleChoiceConfig(rawConfig);
+      if (checked.error) {
+        errors.config = [checked.error];
+      } else if (checked.config) {
+        normalizedConfig = checked.config;
       }
+    } else if (rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig)) {
+      normalizedConfig = rawConfig;
     }
 
     if (Object.keys(errors).length > 0) {
@@ -577,7 +712,7 @@ assessmentsRouter.post(
       assessmentId: assessment.id,
       title,
       prompt,
-      task_type: taskType,
+      task_type: taskTypeRaw as TaskType,
       order,
       points,
       config: normalizedConfig,
@@ -605,13 +740,91 @@ assessmentsRouter.patch(
       res.status(400).json({ detail: lockError });
       return;
     }
+
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (typeof body.title === 'string' && body.title.trim()) task.title = body.title.trim();
-    if (typeof body.prompt === 'string' && body.prompt.trim()) task.prompt = body.prompt.trim();
-    if (typeof body.task_type === 'string') task.task_type = body.task_type as TaskType;
-    if (body.order !== undefined) task.order = Number(body.order);
-    if (body.points !== undefined) task.points = Number(body.points);
-    if (body.config && typeof body.config === 'object') task.config = body.config as TaskConfig;
+    const errors: Record<string, string[]> = {};
+
+    let nextTitle = task.title;
+    if (body.title !== undefined) {
+      const cleaned = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!cleaned) errors.title = ['Task title cannot be blank.'];
+      else nextTitle = cleaned;
+    }
+
+    let nextPrompt = task.prompt;
+    if (body.prompt !== undefined) {
+      const cleaned = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      if (!cleaned) errors.prompt = ['Task prompt cannot be blank.'];
+      else nextPrompt = cleaned;
+    }
+
+    let nextTaskType = task.task_type;
+    if (body.task_type !== undefined) {
+      const tt = typeof body.task_type === 'string' ? body.task_type.trim() : '';
+      if (!VALID_TASK_TYPES.has(tt as TaskType)) {
+        errors.task_type = ['Invalid task type choice.'];
+      } else {
+        nextTaskType = tt as TaskType;
+      }
+    }
+
+    let nextOrder = task.order;
+    if (body.order !== undefined) {
+      const num = Number(body.order);
+      if (!Number.isInteger(num) || num < 1) {
+        errors.order = ['Task order must be an integer greater than or equal to 1.'];
+      } else if (
+        getAssessmentTasks(assessment.id).some((t) => t.id !== task.id && t.order === num)
+      ) {
+        errors.order = ['A task with this order already exists on this assessment.'];
+      } else {
+        nextOrder = num;
+      }
+    }
+
+    let nextPoints = task.points;
+    if (body.points !== undefined) {
+      const num = Number(body.points);
+      if (!Number.isInteger(num) || num < 1 || num > 1000) {
+        errors.points = ['Task points must be an integer between 1 and 1000.'];
+      } else {
+        nextPoints = num;
+      }
+    }
+
+    let nextConfig = task.config;
+    if (body.config !== undefined) {
+      if (!body.config || typeof body.config !== 'object' || Array.isArray(body.config)) {
+        errors.config = ['Task config must be an object.'];
+      } else {
+        nextConfig = body.config as TaskConfig;
+      }
+    }
+
+    if (!errors.task_type && !errors.config) {
+      if (nextTaskType === 'MULTIPLE_CHOICE') {
+        const checked = validateMultipleChoiceConfig(nextConfig);
+        if (checked.error) {
+          errors.config = [checked.error];
+        } else if (checked.config) {
+          nextConfig = checked.config;
+        }
+      } else if (body.task_type !== undefined && task.task_type === 'MULTIPLE_CHOICE' && body.config === undefined) {
+        nextConfig = {};
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json(errors);
+      return;
+    }
+
+    task.title = nextTitle;
+    task.prompt = nextPrompt;
+    task.task_type = nextTaskType;
+    task.order = nextOrder;
+    task.points = nextPoints;
+    task.config = nextConfig;
     task.updated_at = nowIso();
     res.status(200).json(serializeAdminTask(task));
   },
@@ -664,13 +877,21 @@ assessmentsRouter.post(
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const title = typeof body.title === 'string' ? body.title.trim() : '';
-    const description = typeof body.description === 'string' ? body.description : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
     const maxPoints = Number(body.max_points ?? 5);
     const order = Number(body.order ?? 1);
 
     const errors: Record<string, string[]> = {};
     if (!title) errors.title = ['Criterion title cannot be blank.'];
-    if (getTaskCriteria(task.id).some((c) => c.order === order)) {
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      errors.description = ['Description must be a string.'];
+    }
+    if (!Number.isInteger(maxPoints) || maxPoints < 1 || maxPoints > 1000) {
+      errors.max_points = ['Max points must be an integer between 1 and 1000.'];
+    }
+    if (!Number.isInteger(order) || order < 1) {
+      errors.order = ['Criterion order must be an integer greater than or equal to 1.'];
+    } else if (getTaskCriteria(task.id).some((c) => c.order === order)) {
       errors.order = ['A criterion with this order already exists on this task.'];
     }
     if (Object.keys(errors).length > 0) {
@@ -691,6 +912,87 @@ assessmentsRouter.post(
     };
     store.criteria.set(criterion.id, criterion);
     res.status(201).json(serializeCriterion(criterion));
+  },
+);
+
+assessmentsRouter.patch(
+  '/admin/assessments/:assessmentPk/tasks/:taskPk/criteria/:criterionId/',
+  requireAuth,
+  requireRole('ADMIN'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const assessment = store.assessments.get(String(req.params.assessmentPk));
+    const task = store.tasks.get(String(req.params.taskPk));
+    const criterion = store.criteria.get(String(req.params.criterionId));
+    if (
+      !assessment ||
+      !task ||
+      !criterion ||
+      task.assessmentId !== assessment.id ||
+      criterion.taskId !== task.id
+    ) {
+      res.status(404).json({ detail: 'Not found.' });
+      return;
+    }
+    const lockError = isStructureMutable(assessment, 'modify');
+    if (lockError) {
+      res.status(400).json({ detail: lockError });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const errors: Record<string, string[]> = {};
+
+    let nextTitle = criterion.title;
+    if (body.title !== undefined) {
+      const cleaned = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!cleaned) errors.title = ['Criterion title cannot be blank.'];
+      else nextTitle = cleaned;
+    }
+
+    let nextDescription = criterion.description;
+    if (body.description !== undefined) {
+      if (typeof body.description !== 'string') {
+        errors.description = ['Description must be a string.'];
+      } else {
+        nextDescription = body.description.trim();
+      }
+    }
+
+    let nextMaxPoints = criterion.max_points;
+    if (body.max_points !== undefined) {
+      const num = Number(body.max_points);
+      if (!Number.isInteger(num) || num < 1 || num > 1000) {
+        errors.max_points = ['Max points must be an integer between 1 and 1000.'];
+      } else {
+        nextMaxPoints = num;
+      }
+    }
+
+    let nextOrder = criterion.order;
+    if (body.order !== undefined) {
+      const num = Number(body.order);
+      if (!Number.isInteger(num) || num < 1) {
+        errors.order = ['Criterion order must be an integer greater than or equal to 1.'];
+      } else if (
+        getTaskCriteria(task.id).some((c) => c.id !== criterion.id && c.order === num)
+      ) {
+        errors.order = ['A criterion with this order already exists on this task.'];
+      } else {
+        nextOrder = num;
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json(errors);
+      return;
+    }
+
+    criterion.title = nextTitle;
+    criterion.description = nextDescription;
+    criterion.max_points = nextMaxPoints;
+    criterion.order = nextOrder;
+    criterion.updated_at = nowIso();
+    res.status(200).json(serializeCriterion(criterion));
   },
 );
 

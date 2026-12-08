@@ -3,33 +3,20 @@ import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { inputClassName, selectClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
-import {
-  createCandidateSkill,
-  createCatalogSkill,
-  deleteCandidateSkill,
-} from '../candidateApi';
+import { createCandidateSkill, deleteCandidateSkill } from '../candidateApi';
 import type { CandidateSkill, SkillCatalogItem, SkillProficiency } from '../types';
 import { ProfileSectionCard } from './ProfileSectionCard';
 
 interface SkillsSectionProps {
   catalog: SkillCatalogItem[];
   items: CandidateSkill[];
-  onCatalogChange: (catalog: SkillCatalogItem[]) => void;
   onChange: (items: CandidateSkill[]) => void;
 }
 
-export function SkillsSection({
-  catalog,
-  items,
-  onCatalogChange,
-  onChange,
-}: SkillsSectionProps) {
+export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) {
   const [selectedSkillId, setSelectedSkillId] = useState('');
   const [proficiency, setProficiency] = useState<SkillProficiency>('INTERMEDIATE');
   const [yearsExp, setYearsExp] = useState('');
-  const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillCategory, setNewSkillCategory] = useState('');
-  const [showNewSkillForm, setShowNewSkillForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -59,33 +46,6 @@ export function SkillsSection({
     }
   };
 
-  const handleCreateCatalogSkill = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError(null);
-
-    if (!newSkillName.trim() || !newSkillCategory.trim()) {
-      setError('Skill name and category are required.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const createdSkill = await createCatalogSkill({
-        name: newSkillName.trim(),
-        category: newSkillCategory.trim(),
-      });
-      onCatalogChange([...catalog, createdSkill]);
-      setSelectedSkillId(createdSkill.id);
-      setNewSkillName('');
-      setNewSkillCategory('');
-      setShowNewSkillForm(false);
-    } catch (err) {
-      setError(err instanceof AuthApiError ? err.message : 'Unable to create catalog skill.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const handleRemove = async (id: string) => {
     setError(null);
     try {
@@ -99,16 +59,7 @@ export function SkillsSection({
   return (
     <ProfileSectionCard
       title="Skills (Self-Reported)"
-      subtitle="Self-reported skills are tracked separately from future assessment-verified credentials."
-      action={
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setShowNewSkillForm((prev) => !prev)}
-        >
-          {showNewSkillForm ? 'Hide new skill' : 'New catalog skill'}
-        </Button>
-      }
+      subtitle="Select canonical skills to declare self-reported experience. Skills become verified after passing related assessments."
     >
       {error && (
         <div
@@ -117,51 +68,6 @@ export function SkillsSection({
         >
           {error}
         </div>
-      )}
-
-      {showNewSkillForm && (
-        <form
-          onSubmit={handleCreateCatalogSkill}
-          className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-line-subtle bg-canvas/70 p-4 sm:grid-cols-3"
-        >
-          <div>
-            <label
-              htmlFor="catalog-skill-name"
-              className="block text-xs font-medium text-ink-secondary"
-            >
-              New skill name
-            </label>
-            <input
-              id="catalog-skill-name"
-              type="text"
-              value={newSkillName}
-              onChange={(e) => setNewSkillName(e.target.value)}
-              placeholder="e.g. TypeScript"
-              className={`mt-1 ${inputClassName}`}
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="catalog-skill-category"
-              className="block text-xs font-medium text-ink-secondary"
-            >
-              Category
-            </label>
-            <input
-              id="catalog-skill-category"
-              type="text"
-              value={newSkillCategory}
-              onChange={(e) => setNewSkillCategory(e.target.value)}
-              placeholder="e.g. Frontend"
-              className={`mt-1 ${inputClassName}`}
-            />
-          </div>
-          <div className="flex items-end">
-            <Button type="submit" disabled={isSubmitting} className="w-full">
-              Add to catalog
-            </Button>
-          </div>
-        </form>
       )}
 
       <form

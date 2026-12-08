@@ -37,8 +37,12 @@ export function AppLayout() {
           : []),
         ...(user.role === 'ADMIN'
           ? [
+              { to: '/admin/users', label: 'Manage Users' },
+              { to: '/admin/employers', label: 'Employers' },
               { to: '/admin/assessments', label: 'Manage Assessments' },
+              { to: '/admin/attempts', label: 'Assessment Attempts' },
               { to: '/admin/submissions', label: 'Review Submissions' },
+              { to: '/admin/skills', label: 'Skill Catalog' },
             ]
           : []),
         { to: '/profile', label: 'Account' },

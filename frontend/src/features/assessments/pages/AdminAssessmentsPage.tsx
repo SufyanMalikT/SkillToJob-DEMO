@@ -19,6 +19,7 @@ import {
   listAdminAssessments,
   publishAdminAssessment,
   updateAdminAssessment,
+  updateAdminTask,
 } from '../assessmentsApi';
 import {
   AssessmentStatusBadge,
@@ -30,6 +31,7 @@ import type {
   AdminAssessmentDetail,
   AdminAssessmentPayload,
   AdminAssessmentSummary,
+  AdminTask,
   AssessmentDifficulty,
   AssessmentStatus,
   TaskOption,
@@ -51,6 +53,14 @@ export function AdminAssessmentsPage() {
   const [assessments, setAssessments] = useState<AdminAssessmentSummary[]>([]);
   const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<AssessmentStatus | ''>('');
+  const [difficultyFilter, setDifficultyFilter] = useState<AssessmentDifficulty | ''>('');
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+  const [hasNext, setHasNext] = useState(false);
+  const [hasPrev, setHasPrev] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -76,6 +86,20 @@ export function AdminAssessmentsPage() {
   const [correctOptionId, setCorrectOptionId] = useState('opt-1');
   const [addingTask, setAddingTask] = useState(false);
 
+  // Edit Task inline state
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
+  const [editTaskPrompt, setEditTaskPrompt] = useState('');
+  const [editTaskType, setEditTaskType] = useState<TaskType>('PRACTICAL_TEXT');
+  const [editTaskOrder, setEditTaskOrder] = useState(1);
+  const [editTaskPoints, setEditTaskPoints] = useState(10);
+  const [editMcqOptions, setEditMcqOptions] = useState<TaskOption[]>([
+    { id: 'opt-1', text: '' },
+    { id: 'opt-2', text: '' },
+  ]);
+  const [editCorrectOptionId, setEditCorrectOptionId] = useState('opt-1');
+  const [savingTask, setSavingTask] = useState(false);
+
   // Inline criterion drafts per task ID
   const [criterionDrafts, setCriterionDrafts] = useState<
     Record<string, { title: string; description: string; max_points: number }>
@@ -85,8 +109,17 @@ export function AdminAssessmentsPage() {
     setLoadingList(true);
     setPageError(null);
     try {
-      const response = await listAdminAssessments({ status: statusFilter });
+      const response = await listAdminAssessments({
+        status: statusFilter,
+        difficulty: difficultyFilter,
+        search: appliedSearch,
+        page,
+      });
       setAssessments(response.results);
+      setTotalCount(response.count);
+      setTotalPages(typeof response.total_pages === 'number' ? response.total_pages : null);
+      setHasNext(Boolean(response.next));
+      setHasPrev(Boolean(response.previous));
     } catch (err) {
       if (err instanceof AuthApiError) {
         setPageError(err.message);
@@ -96,7 +129,7 @@ export function AdminAssessmentsPage() {
     } finally {
       setLoadingList(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, difficultyFilter, appliedSearch, page]);
 
   const loadSelectedDetail = useCallback(async (id: string) => {
     try {
@@ -127,9 +160,18 @@ export function AdminAssessmentsPage() {
 
     const fetchList = async () => {
       try {
-        const response = await listAdminAssessments({ status: statusFilter });
+        const response = await listAdminAssessments({
+          status: statusFilter,
+          difficulty: difficultyFilter,
+          search: appliedSearch,
+          page,
+        });
         if (active) {
           setAssessments(response.results);
+          setTotalCount(response.count);
+          setTotalPages(typeof response.total_pages === 'number' ? response.total_pages : null);
+          setHasNext(Boolean(response.next));
+          setHasPrev(Boolean(response.previous));
           setPageError(null);
         }
       } catch (err) {
@@ -151,7 +193,7 @@ export function AdminAssessmentsPage() {
     return () => {
       active = false;
     };
-  }, [statusFilter]);
+  }, [statusFilter, difficultyFilter, appliedSearch, page]);
 
   useEffect(() => {
     let active = true;
@@ -171,6 +213,7 @@ export function AdminAssessmentsPage() {
 
   const handleSelectAssessment = async (id: string) => {
     setSelectedId(id);
+    setEditingTaskId(null);
     setPageError(null);
     setFeedbackMessage(null);
     await loadSelectedDetail(id);
@@ -179,10 +222,18 @@ export function AdminAssessmentsPage() {
   const handleStartNew = () => {
     setSelectedId(null);
     setSelectedDetail(null);
+    setEditingTaskId(null);
     setFormState(emptyAssessmentForm);
     setTaskOrder(1);
     setPageError(null);
     setFeedbackMessage(null);
+  };
+
+  const handleListSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoadingList(true);
+    setPage(1);
+    setAppliedSearch(searchInput.trim());
   };
 
   const handleToggleSkill = (skillId: string) => {
@@ -346,6 +397,71 @@ export function AdminAssessmentsPage() {
     }
   };
 
+  const handleStartEditTask = (task: AdminTask) => {
+    setEditingTaskId(task.id);
+    setEditTaskTitle(task.title);
+    setEditTaskPrompt(task.prompt);
+    setEditTaskType(task.task_type);
+    setEditTaskOrder(task.order);
+    setEditTaskPoints(task.points);
+    const existingOpts =
+      task.task_type === 'MULTIPLE_CHOICE' && Array.isArray(task.config?.options) && task.config.options.length >= 2
+        ? task.config.options.map((opt) => ({ id: opt.id, text: opt.text }))
+        : [
+            { id: 'opt-1', text: '' },
+            { id: 'opt-2', text: '' },
+          ];
+    setEditMcqOptions(existingOpts);
+    setEditCorrectOptionId(task.config?.correct_option_id || existingOpts[0]?.id || 'opt-1');
+    setPageError(null);
+    setFeedbackMessage(null);
+  };
+
+  const handleSaveTaskEdit = async (event: FormEvent<HTMLFormElement>, taskId: string) => {
+    event.preventDefault();
+    if (!selectedId) {
+      return;
+    }
+    setSavingTask(true);
+    setPageError(null);
+    setFeedbackMessage(null);
+
+    try {
+      const config =
+        editTaskType === 'MULTIPLE_CHOICE'
+          ? {
+              options: editMcqOptions.map((opt) => ({
+                id: opt.id.trim(),
+                text: opt.text.trim(),
+              })),
+              correct_option_id: editCorrectOptionId,
+            }
+          : {};
+
+      await updateAdminTask(selectedId, taskId, {
+        title: editTaskTitle,
+        prompt: editTaskPrompt,
+        task_type: editTaskType,
+        order: editTaskOrder,
+        points: editTaskPoints,
+        config,
+      });
+
+      setEditingTaskId(null);
+      await loadSelectedDetail(selectedId);
+      await loadList();
+      setFeedbackMessage('Updated task.');
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        setPageError(err.message);
+      } else {
+        setPageError('Unable to update task.');
+      }
+    } finally {
+      setSavingTask(false);
+    }
+  };
+
   const handleDeleteTask = async (taskId: string) => {
     if (!selectedId) {
       return;
@@ -353,6 +469,9 @@ export function AdminAssessmentsPage() {
     setPageError(null);
     try {
       await deleteAdminTask(selectedId, taskId);
+      if (editingTaskId === taskId) {
+        setEditingTaskId(null);
+      }
       await loadSelectedDetail(selectedId);
       await loadList();
     } catch (err) {
@@ -454,28 +573,61 @@ export function AdminAssessmentsPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <aside className="space-y-4 lg:col-span-4">
-          <Card className="p-4">
+          <Card className="space-y-3 p-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-mono text-xs tracking-wider text-ink-muted uppercase">
-                Assessments
+                Assessments ({totalCount})
               </h2>
-              <select
-                aria-label="Filter assessments by status"
-                value={statusFilter}
-                onChange={(event) => {
-                  setLoadingList(true);
-                  setStatusFilter(event.target.value as AssessmentStatus | '');
-                }}
-                className="rounded-lg border border-line-subtle bg-canvas px-2.5 py-1 text-xs text-ink-primary"
-              >
-                <option value="">All</option>
-                <option value="DRAFT">Draft</option>
-                <option value="PUBLISHED">Published</option>
-                <option value="ARCHIVED">Archived</option>
-              </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Filter assessments by status"
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setLoadingList(true);
+                    setPage(1);
+                    setStatusFilter(event.target.value as AssessmentStatus | '');
+                  }}
+                  className="rounded-lg border border-line-subtle bg-canvas px-2 py-1 text-xs text-ink-primary"
+                >
+                  <option value="">All Status</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="PUBLISHED">Published</option>
+                  <option value="ARCHIVED">Archived</option>
+                </select>
+                <select
+                  aria-label="Filter assessments by difficulty"
+                  value={difficultyFilter}
+                  onChange={(event) => {
+                    setLoadingList(true);
+                    setPage(1);
+                    setDifficultyFilter(event.target.value as AssessmentDifficulty | '');
+                  }}
+                  className="rounded-lg border border-line-subtle bg-canvas px-2 py-1 text-xs text-ink-primary"
+                >
+                  <option value="">All Levels</option>
+                  <option value="BEGINNER">Beginner</option>
+                  <option value="INTERMEDIATE">Intermediate</option>
+                  <option value="ADVANCED">Advanced</option>
+                  <option value="EXPERT">Expert</option>
+                </select>
+              </div>
             </div>
 
-            <div className="mt-3 space-y-2.5">
+            <form onSubmit={handleListSearchSubmit} className="flex items-center gap-2">
+              <input
+                type="search"
+                aria-label="Search assessments"
+                placeholder="Search title or description..."
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                className={inputClassName}
+              />
+              <Button type="submit" variant="secondary" size="sm">
+                Search
+              </Button>
+            </form>
+
+            <div className="space-y-2.5">
               {loadingList ? (
                 <>
                   <Skeleton className="h-16 w-full" />
@@ -517,6 +669,36 @@ export function AdminAssessmentsPage() {
                 })
               )}
             </div>
+
+            {(hasPrev || hasNext) && (
+              <div className="flex items-center justify-between gap-2 border-t border-line-subtle pt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasPrev}
+                  onClick={() => {
+                    setLoadingList(true);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                >
+                  Previous
+                </Button>
+                <span className="font-mono text-[11px] text-ink-muted">
+                  {totalPages !== null ? `Page ${page} of ${totalPages}` : `Page ${page}`}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasNext}
+                  onClick={() => {
+                    setLoadingList(true);
+                    setPage((p) => p + 1);
+                  }}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
           </Card>
         </aside>
 
@@ -817,19 +999,172 @@ export function AdminAssessmentsPage() {
                               </p>
                             </div>
 
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={
-                                isStructureLocked ||
-                                (selectedDetail.status === 'PUBLISHED' &&
-                                  selectedDetail.tasks.length <= 1)
-                              }
-                              onClick={() => void handleDeleteTask(task.id)}
-                            >
-                              Remove Task
-                            </Button>
+                            <div className="flex items-center gap-2">
+                              {!isStructureLocked && editingTaskId !== task.id && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => handleStartEditTask(task)}
+                                >
+                                  Edit Task
+                                </Button>
+                              )}
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={
+                                  isStructureLocked ||
+                                  (selectedDetail.status === 'PUBLISHED' &&
+                                    selectedDetail.tasks.length <= 1)
+                                }
+                                onClick={() => void handleDeleteTask(task.id)}
+                              >
+                                Remove Task
+                              </Button>
+                            </div>
                           </div>
+
+                          {editingTaskId === task.id && !isStructureLocked && (
+                            <form
+                              onSubmit={(event) => void handleSaveTaskEdit(event, task.id)}
+                              className="mt-4 space-y-3 rounded-[var(--radius-control)] border border-accent-bright/40 bg-elevated/40 p-4"
+                            >
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                                <div className="sm:col-span-6">
+                                  <label
+                                    htmlFor={`edit-task-title-${task.id}`}
+                                    className={labelClassName}
+                                  >
+                                    Edit Task Title
+                                  </label>
+                                  <input
+                                    id={`edit-task-title-${task.id}`}
+                                    type="text"
+                                    required
+                                    value={editTaskTitle}
+                                    onChange={(e) => setEditTaskTitle(e.target.value)}
+                                    className={`mt-1 ${inputClassName}`}
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label
+                                    htmlFor={`edit-task-type-${task.id}`}
+                                    className={labelClassName}
+                                  >
+                                    Edit Task Type
+                                  </label>
+                                  <select
+                                    id={`edit-task-type-${task.id}`}
+                                    value={editTaskType}
+                                    onChange={(e) => setEditTaskType(e.target.value as TaskType)}
+                                    className={`mt-1 ${selectClassName}`}
+                                  >
+                                    <option value="PRACTICAL_TEXT">Practical Text</option>
+                                    <option value="SHORT_ANSWER">Short Answer</option>
+                                    <option value="MULTIPLE_CHOICE">Multiple Choice</option>
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-1">
+                                  <label
+                                    htmlFor={`edit-task-order-${task.id}`}
+                                    className={labelClassName}
+                                  >
+                                    Edit Task Order
+                                  </label>
+                                  <input
+                                    id={`edit-task-order-${task.id}`}
+                                    type="number"
+                                    min={1}
+                                    required
+                                    value={editTaskOrder}
+                                    onChange={(e) => setEditTaskOrder(Number(e.target.value) || 1)}
+                                    className={`mt-1 ${inputClassName}`}
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label
+                                    htmlFor={`edit-task-points-${task.id}`}
+                                    className={labelClassName}
+                                  >
+                                    Edit Task Points
+                                  </label>
+                                  <input
+                                    id={`edit-task-points-${task.id}`}
+                                    type="number"
+                                    min={1}
+                                    required
+                                    value={editTaskPoints}
+                                    onChange={(e) => setEditTaskPoints(Number(e.target.value) || 1)}
+                                    className={`mt-1 ${inputClassName}`}
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`edit-task-prompt-${task.id}`}
+                                  className={labelClassName}
+                                >
+                                  Edit Task Prompt
+                                </label>
+                                <textarea
+                                  id={`edit-task-prompt-${task.id}`}
+                                  rows={2}
+                                  required
+                                  value={editTaskPrompt}
+                                  onChange={(e) => setEditTaskPrompt(e.target.value)}
+                                  className={`mt-1 ${inputClassName}`}
+                                />
+                              </div>
+
+                              {editTaskType === 'MULTIPLE_CHOICE' && (
+                                <div className="space-y-2 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-3">
+                                  <p className={labelClassName}>Multiple Choice Options</p>
+                                  {editMcqOptions.map((option, idx) => (
+                                    <div key={option.id} className="flex items-center gap-2">
+                                      <input
+                                        type="radio"
+                                        name={`edit-correct-option-${task.id}`}
+                                        aria-label={`Mark edit option ${option.id} as correct`}
+                                        checked={editCorrectOptionId === option.id}
+                                        onChange={() => setEditCorrectOptionId(option.id)}
+                                        className="accent-cyan-400"
+                                      />
+                                      <input
+                                        type="text"
+                                        required
+                                        aria-label={`Edit Option ${idx + 1} text`}
+                                        value={option.text}
+                                        onChange={(event) => {
+                                          const nextText = event.target.value;
+                                          setEditMcqOptions((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, text: nextText } : item,
+                                            ),
+                                          );
+                                        }}
+                                        className={inputClassName}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => setEditingTaskId(null)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button type="submit" variant="primary" size="sm" disabled={savingTask}>
+                                  {savingTask ? 'Saving...' : 'Save Task'}
+                                </Button>
+                              </div>
+                            </form>
+                          )}
 
                           {task.task_type === 'MULTIPLE_CHOICE' && options.length > 0 && (
                             <ul className="mt-3 space-y-1 text-xs">

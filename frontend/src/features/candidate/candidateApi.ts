@@ -77,17 +77,6 @@ export function listSkillCatalog(): Promise<SkillCatalogItem[]> {
   return authenticatedRequest<SkillCatalogItem[]>('/v1/skills/', { method: 'GET' });
 }
 
-export function createCatalogSkill(payload: {
-  name: string;
-  category: string;
-  description?: string;
-}): Promise<SkillCatalogItem> {
-  return authenticatedRequest<SkillCatalogItem>('/v1/skills/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
 export function listCandidateSkills(): Promise<CandidateSkill[]> {
   return authenticatedRequest<CandidateSkill[]>('/v1/candidate/skills/', { method: 'GET' });
 }

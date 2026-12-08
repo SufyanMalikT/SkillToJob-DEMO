@@ -143,12 +143,7 @@ export function CandidateProfilePage() {
       <ProfileOverviewSection profile={profile} onUpdated={setProfile} />
       <EducationSection items={educations} onChange={setEducations} />
       <ExperienceSection items={experiences} onChange={setExperiences} />
-      <SkillsSection
-        catalog={catalog}
-        items={skills}
-        onCatalogChange={setCatalog}
-        onChange={setSkills}
-      />
+      <SkillsSection catalog={catalog} items={skills} onChange={setSkills} />
       <CertificationsSection items={certifications} onChange={setCertifications} />
     </div>
   );

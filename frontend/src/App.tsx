@@ -3,6 +3,9 @@ import { AuthProvider } from './features/auth/AuthContext';
 import { GuestOnlyRoute } from './features/auth/components/GuestOnlyRoute';
 import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
 import { RoleRoute } from './features/auth/components/RoleRoute';
+import { AdminAttemptsPage } from './features/admin/pages/AdminAttemptsPage';
+import { AdminEmployersPage } from './features/admin/pages/AdminEmployersPage';
+import { AdminUsersPage } from './features/admin/pages/AdminUsersPage';
 import { AdminDashboardPage } from './features/auth/pages/AdminDashboardPage';
 import { CandidateDashboardPage } from './features/auth/pages/CandidateDashboardPage';
 import { EmployerDashboardPage } from './features/auth/pages/EmployerDashboardPage';
@@ -22,6 +25,7 @@ import { EmployerCandidatePassportPage } from './features/employers/pages/Employ
 import { ShortlistedCandidatesPage } from './features/employers/pages/ShortlistedCandidatesPage';
 import { AdminSubmissionDetailPage } from './features/submissions/pages/AdminSubmissionDetailPage';
 import { AdminSubmissionsPage } from './features/submissions/pages/AdminSubmissionsPage';
+import { AdminSkillsPage } from './features/skills/pages/AdminSkillsPage';
 import { AppLayout } from './layouts/AppLayout';
 
 export function AppRoutes() {
@@ -64,8 +68,12 @@ export function AppRoutes() {
 
           <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>
             <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+            <Route path="/admin/employers" element={<AdminEmployersPage />} />
             <Route path="/admin/assessments" element={<AdminAssessmentsPage />} />
+            <Route path="/admin/attempts" element={<AdminAttemptsPage />} />
             <Route path="/admin/submissions" element={<AdminSubmissionsPage />} />
+            <Route path="/admin/skills" element={<AdminSkillsPage />} />
             <Route
               path="/admin/submissions/:submissionId"
               element={<AdminSubmissionDetailPage />}

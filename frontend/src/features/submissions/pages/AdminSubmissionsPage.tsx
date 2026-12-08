@@ -10,7 +10,7 @@ import { AuthApiError } from '../../auth/authApi';
 import { listAdminSubmissions } from '../submissionsApi';
 import type { AdminSubmissionSummary } from '../types';
 
-type QueueFilterStatus = '' | 'PENDING_EVALUATION' | 'EVALUATED';
+type QueueFilterStatus = '' | 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
 
 function formatTimestamp(iso: string): string {
   const parsed = Date.parse(iso);
@@ -43,6 +43,7 @@ function renderStatusBadge(submission: AdminSubmissionSummary) {
 
 const FILTER_OPTIONS: Array<{ value: QueueFilterStatus; label: string }> = [
   { value: 'PENDING_EVALUATION', label: 'Pending Evaluation' },
+  { value: 'AUTO_GRADED', label: 'Auto-Graded' },
   { value: 'EVALUATED', label: 'Evaluated' },
   { value: '', label: 'All Submissions' },
 ];
@@ -55,6 +56,7 @@ export function AdminSubmissionsPage() {
 
   const [submissions, setSubmissions] = useState<AdminSubmissionSummary[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
   const [hasNext, setHasNext] = useState(false);
   const [hasPrev, setHasPrev] = useState(false);
 
@@ -74,6 +76,7 @@ export function AdminSubmissionsPage() {
         if (!active) return;
         setSubmissions(res.results);
         setTotalCount(res.count);
+        setTotalPages(typeof res.total_pages === 'number' ? res.total_pages : null);
         setHasNext(Boolean(res.next));
         setHasPrev(Boolean(res.previous));
         setError(null);
@@ -281,7 +284,9 @@ export function AdminSubmissionsPage() {
               >
                 Previous
               </Button>
-              <span className="font-mono text-xs text-ink-muted">Page {page}</span>
+              <span className="font-mono text-xs text-ink-muted">
+                {totalPages !== null ? `Page ${page} of ${totalPages}` : `Page ${page}`}
+              </span>
               <Button
                 variant="secondary"
                 size="sm"

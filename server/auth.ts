@@ -20,6 +20,7 @@ interface JwtPayload {
   user_id: string;
   token_type: 'access' | 'refresh';
   jti: string;
+  token_version: number;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -38,14 +39,32 @@ export function serializeUser(user: UserRecord) {
   };
 }
 
+function isTokenVersionValid(decoded: JwtPayload, user: UserRecord): boolean {
+  return (
+    typeof decoded.token_version === 'number' &&
+    Number.isInteger(decoded.token_version) &&
+    decoded.token_version === user.token_version
+  );
+}
+
 function issueTokens(user: UserRecord) {
   const access = jwt.sign(
-    { user_id: user.id, token_type: 'access', jti: randomUUID() } satisfies JwtPayload,
+    {
+      user_id: user.id,
+      token_type: 'access',
+      jti: randomUUID(),
+      token_version: user.token_version,
+    } satisfies JwtPayload,
     JWT_SECRET,
     { expiresIn: `${ACCESS_MINUTES}m` },
   );
   const refresh = jwt.sign(
-    { user_id: user.id, token_type: 'refresh', jti: randomUUID() } satisfies JwtPayload,
+    {
+      user_id: user.id,
+      token_type: 'refresh',
+      jti: randomUUID(),
+      token_version: user.token_version,
+    } satisfies JwtPayload,
     JWT_SECRET,
     { expiresIn: `${REFRESH_DAYS}d` },
   );
@@ -69,6 +88,10 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     const user = store.users.get(decoded.user_id);
     if (!user || !user.is_active) {
       res.status(401).json({ detail: 'User not found or inactive.' });
+      return;
+    }
+    if (!isTokenVersionValid(decoded, user)) {
+      res.status(401).json({ detail: 'Given token not valid for any token type.' });
       return;
     }
     req.user = user;
@@ -162,6 +185,7 @@ authRouter.post('/register/', (req: Request, res: Response) => {
     last_name: lastName,
     role: role as UserRole,
     is_active: true,
+    token_version: 0,
     date_joined: ts,
     updated_at: ts,
   };
@@ -219,7 +243,13 @@ authRouter.post('/refresh/', (req: Request, res: Response) => {
     }
     const user = store.users.get(decoded.user_id);
     if (!user || !user.is_active) {
+      store.blacklistedRefreshTokens.add(refresh);
       res.status(401).json({ detail: 'User not found or inactive.' });
+      return;
+    }
+    if (!isTokenVersionValid(decoded, user)) {
+      store.blacklistedRefreshTokens.add(refresh);
+      res.status(401).json({ detail: 'Token is no longer valid.' });
       return;
     }
     store.blacklistedRefreshTokens.add(refresh);

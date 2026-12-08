@@ -204,7 +204,8 @@ describe('CandidateProfilePage', () => {
     await user.click(screen.getByRole('button', { name: 'Save experience' }));
     expect(await screen.findByText('TechCo')).toBeInTheDocument();
 
-    // Skills add (verifies Self-reported badge)
+    // Skills add (verifies Self-reported badge and absence of canonical skill creation UI)
+    expect(screen.queryByRole('button', { name: 'New catalog skill' })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Skill'), 'skill-1');
     await user.selectOptions(screen.getByLabelText('Proficiency'), 'ADVANCED');
     await user.click(screen.getByRole('button', { name: 'Add skill' }));
