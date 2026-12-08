@@ -32,8 +32,14 @@ export function AdminDashboardPage() {
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
           <Link
-            to="/admin/assessments"
+            to="/admin/submissions"
             className="inline-flex rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-accent-bright"
+          >
+            Review Submissions
+          </Link>
+          <Link
+            to="/admin/assessments"
+            className="inline-flex rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition hover:border-line-strong"
           >
             Manage Assessments
           </Link>

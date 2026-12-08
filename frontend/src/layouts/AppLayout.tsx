@@ -29,7 +29,10 @@ export function AppLayout() {
             ]
           : []),
         ...(user.role === 'ADMIN'
-          ? [{ to: '/admin/assessments', label: 'Manage Assessments' }]
+          ? [
+              { to: '/admin/assessments', label: 'Manage Assessments' },
+              { to: '/admin/submissions', label: 'Review Submissions' },
+            ]
           : []),
         { to: '/profile', label: 'Account' },
       ]

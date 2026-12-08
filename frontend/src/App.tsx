@@ -16,6 +16,8 @@ import { AssessmentDetailPage } from './features/assessments/pages/AssessmentDet
 import { AssessmentDiscoveryPage } from './features/assessments/pages/AssessmentDiscoveryPage';
 import { CandidateProfilePage } from './features/candidate/pages/CandidateProfilePage';
 import { HomePage } from './features/landing/pages/HomePage';
+import { AdminSubmissionDetailPage } from './features/submissions/pages/AdminSubmissionDetailPage';
+import { AdminSubmissionsPage } from './features/submissions/pages/AdminSubmissionsPage';
 import { AppLayout } from './layouts/AppLayout';
 
 export function AppRoutes() {
@@ -49,6 +51,11 @@ export function AppRoutes() {
           <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>
             <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
             <Route path="/admin/assessments" element={<AdminAssessmentsPage />} />
+            <Route path="/admin/submissions" element={<AdminSubmissionsPage />} />
+            <Route
+              path="/admin/submissions/:submissionId"
+              element={<AdminSubmissionDetailPage />}
+            />
           </Route>
         </Route>
       </Route>

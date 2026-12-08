@@ -407,14 +407,14 @@ export function AssessmentAttemptPage() {
   const attemptStatusBadge = isSubmitted ? (
     <Badge
       variant={
-        submission?.status === 'AUTO_GRADED'
+        submission?.status === 'AUTO_GRADED' || submission?.status === 'EVALUATED'
           ? submission.passed
             ? 'verified'
             : 'self-reported'
           : 'accent'
       }
     >
-      Submitted
+      {submission?.status === 'EVALUATED' ? 'Evaluated' : 'Submitted'}
     </Badge>
   ) : isExpired ? (
     <Badge variant="self-reported">Expired</Badge>
@@ -538,7 +538,7 @@ export function AssessmentAttemptPage() {
               </p>
             </div>
 
-            {submission.requires_manual_evaluation ? (
+            {submission.status === 'PENDING_EVALUATION' && submission.requires_manual_evaluation ? (
               <Badge variant="accent">Pending Manual Evaluation</Badge>
             ) : submission.passed === true ? (
               <Badge variant="verified">Passed ({submission.passing_score}% required)</Badge>
@@ -571,26 +571,41 @@ export function AssessmentAttemptPage() {
             </div>
 
             <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
-              <p className="font-mono text-[11px] text-ink-muted uppercase">Responses Captured</p>
+              <p className="font-mono text-[11px] text-ink-muted uppercase">
+                {submission.status === 'EVALUATED' ? 'Final Score' : 'Responses Captured'}
+              </p>
               <p className="mt-1 text-lg font-bold text-ink-primary">
-                {submission.answered_tasks} / {submission.total_tasks} tasks answered
+                {submission.status === 'EVALUATED' && submission.final_score !== null
+                  ? `${submission.final_score} / ${submission.total_max_points} pts (${submission.final_percentage ?? 0}%)`
+                  : `${submission.answered_tasks} / ${submission.total_tasks} tasks answered`}
               </p>
             </div>
 
             <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
               <p className="font-mono text-[11px] text-ink-muted uppercase">Manual Evaluation</p>
               <p className="mt-1 text-lg font-bold text-ink-primary">
-                {submission.requires_manual_evaluation
-                  ? `${submission.pending_manual_tasks} task${submission.pending_manual_tasks === 1 ? '' : 's'} pending (${submission.manual_max_points} pts)`
-                  : 'Not required'}
+                {submission.status === 'EVALUATED'
+                  ? `Completed (${submission.manual_score ?? 0} / ${submission.manual_max_points} pts)`
+                  : submission.requires_manual_evaluation
+                    ? `${submission.pending_manual_tasks} task${submission.pending_manual_tasks === 1 ? '' : 's'} pending (${submission.manual_max_points} pts)`
+                    : 'Not required'}
               </p>
             </div>
           </div>
 
-          {submission.requires_manual_evaluation && (
+          {submission.status === 'PENDING_EVALUATION' && submission.requires_manual_evaluation && (
             <div className="mt-4 rounded-[var(--radius-control)] border border-accent-bright/30 bg-accent-primary/10 px-4 py-3 text-sm text-ink-secondary">
               Short-answer and practical tasks require manual evaluation before a final pass/fail
               decision can be issued.
+            </div>
+          )}
+
+          {submission.status === 'EVALUATED' && submission.overall_feedback && (
+            <div className="mt-4 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/60 px-4 py-3 text-sm text-ink-secondary">
+              <p className="font-mono text-[11px] text-ink-muted uppercase">Reviewer Feedback</p>
+              <p className="mt-1 whitespace-pre-line text-ink-primary">
+                {submission.overall_feedback}
+              </p>
             </div>
           )}
 

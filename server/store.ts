@@ -10,7 +10,7 @@ export type AssessmentDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'E
 export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
-export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED';
+export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
 
 export interface SubmissionTaskSnapshot {
   task_id: string;
@@ -25,6 +25,46 @@ export interface SubmissionTaskSnapshot {
   evaluation_status: 'AUTO_SCORED' | 'PENDING_EVALUATION';
   score: number | null;
   is_correct: boolean | null;
+}
+
+export interface CriterionEvaluationScore {
+  criterion_id: string;
+  criterion_title: string;
+  max_points: number;
+  score: number;
+}
+
+export interface TaskManualEvaluation {
+  task_id: string;
+  task_title: string;
+  task_type: TaskType;
+  max_points: number;
+  raw_criterion_score: number;
+  task_score: number;
+  capped_at_max_points: boolean;
+  criterion_scores: CriterionEvaluationScore[];
+}
+
+export interface SubmissionEvaluationRecord {
+  id: string;
+  submission_id: string;
+  attempt_id: string;
+  candidate_id: string;
+  reviewer_id: string;
+  reviewer_name: string;
+  reviewer_email: string;
+  reviewed_at: string;
+  overall_feedback: string;
+  objective_score: number;
+  total_manual_score: number;
+  final_score: number;
+  total_max_points: number;
+  final_percentage: number;
+  passing_score: number;
+  passed: boolean;
+  task_evaluations: TaskManualEvaluation[];
+  verified_skill_ids: string[];
+  unmatched_assessment_skill_ids: string[];
 }
 
 export interface SubmissionRecord {
@@ -47,6 +87,13 @@ export interface SubmissionRecord {
   answered_tasks: number;
   total_tasks: number;
   passed: boolean | null;
+  manual_score: number | null;
+  final_score: number | null;
+  final_percentage: number | null;
+  reviewer_id: string | null;
+  reviewed_at: string | null;
+  overall_feedback: string | null;
+  evaluation: SubmissionEvaluationRecord | null;
   responses_snapshot: SubmissionTaskSnapshot[];
   created_at: string;
   updated_at: string;
@@ -230,6 +277,7 @@ export const store = {
   attempts: new Map<string, AssessmentAttemptRecord>(),
   attemptResponses: new Map<string, AttemptResponseRecord>(),
   submissions: new Map<string, SubmissionRecord>(),
+  evaluations: new Map<string, SubmissionEvaluationRecord>(),
   blacklistedRefreshTokens: new Set<string>(),
 };
 
@@ -271,6 +319,53 @@ export function getOrCreateCandidateProfile(userId: string): CandidateProfileRec
   };
   store.profiles.set(profile.id, profile);
   return profile;
+}
+
+export function verifyMatchingCandidateSkills(
+  candidateId: string,
+  skillIds: string[],
+  timestamp: string,
+): { verifiedSkillIds: string[]; unmatchedSkillIds: string[] } {
+  let candidateProfile: CandidateProfileRecord | undefined;
+  for (const profile of store.profiles.values()) {
+    if (profile.userId === candidateId) {
+      candidateProfile = profile;
+      break;
+    }
+  }
+
+  const verifiedSkillIds: string[] = [];
+  const unmatchedSkillIds: string[] = [];
+  const seenSkillIds = new Set<string>();
+
+  for (const skillId of skillIds) {
+    if (seenSkillIds.has(skillId)) {
+      continue;
+    }
+    seenSkillIds.add(skillId);
+
+    let matchedRecord: CandidateSkillRecord | undefined;
+    if (candidateProfile) {
+      for (const cs of store.candidateSkills.values()) {
+        if (cs.candidateProfileId === candidateProfile.id && cs.skillId === skillId) {
+          matchedRecord = cs;
+          break;
+        }
+      }
+    }
+
+    if (matchedRecord) {
+      if (!matchedRecord.is_verified) {
+        matchedRecord.is_verified = true;
+        matchedRecord.updated_at = timestamp;
+      }
+      verifiedSkillIds.push(skillId);
+    } else {
+      unmatchedSkillIds.push(skillId);
+    }
+  }
+
+  return { verifiedSkillIds, unmatchedSkillIds };
 }
 
 export function findUserByEmail(email: string): UserRecord | undefined {

@@ -2,7 +2,7 @@ export type AssessmentDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'E
 export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
-export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED';
+export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
 
 export interface SkillSummary {
   id: string;
@@ -105,6 +105,11 @@ export interface AssessmentSubmission {
   answered_tasks: number;
   total_tasks: number;
   passed: boolean | null;
+  manual_score?: number | null;
+  final_score?: number | null;
+  final_percentage?: number | null;
+  reviewed_at?: string | null;
+  overall_feedback?: string | null;
   responses_snapshot: SubmissionTaskSnapshot[];
   created_at: string;
   updated_at: string;

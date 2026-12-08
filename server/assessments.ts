@@ -6,6 +6,7 @@ import {
   nowIso,
   slugify,
   store,
+  verifyMatchingCandidateSkills,
   type AssessmentAttemptRecord,
   type AssessmentDifficulty,
   type AssessmentRecord,
@@ -22,13 +23,13 @@ import {
 const PAGE_SIZE = 10;
 const submittingAttempts = new Set<string>();
 
-function getAssessmentTasks(assessmentId: string): AssessmentTaskRecord[] {
+export function getAssessmentTasks(assessmentId: string): AssessmentTaskRecord[] {
   return Array.from(store.tasks.values())
     .filter((t) => t.assessmentId === assessmentId)
     .sort((a, b) => a.order - b.order || a.created_at.localeCompare(b.created_at));
 }
 
-function getTaskCriteria(taskId: string): EvaluationCriterionRecord[] {
+export function getTaskCriteria(taskId: string): EvaluationCriterionRecord[] {
   return Array.from(store.criteria.values())
     .filter((c) => c.taskId === taskId)
     .sort((a, b) => a.order - b.order || a.created_at.localeCompare(b.created_at));
@@ -38,14 +39,14 @@ function getAssessmentAttempts(assessmentId: string): AssessmentAttemptRecord[] 
   return Array.from(store.attempts.values()).filter((a) => a.assessmentId === assessmentId);
 }
 
-function getSkillsSummary(skillIds: string[]) {
+export function getSkillsSummary(skillIds: string[]) {
   return skillIds
     .map((id) => store.skills.get(id))
     .filter((s): s is NonNullable<typeof s> => Boolean(s))
     .map((s) => ({ id: s.id, name: s.name, category: s.category }));
 }
 
-function serializeCriterion(c: EvaluationCriterionRecord) {
+export function serializeCriterion(c: EvaluationCriterionRecord) {
   return {
     id: c.id,
     task: c.taskId,
@@ -192,6 +193,17 @@ function findSubmissionByAttemptId(attemptId: string): SubmissionRecord | undefi
 function serializeSubmission(submission: SubmissionRecord): SubmissionRecord {
   return {
     ...submission,
+    evaluation: submission.evaluation
+      ? {
+          ...submission.evaluation,
+          task_evaluations: submission.evaluation.task_evaluations.map((te) => ({
+            ...te,
+            criterion_scores: te.criterion_scores.map((cs) => ({ ...cs })),
+          })),
+          verified_skill_ids: [...submission.evaluation.verified_skill_ids],
+          unmatched_assessment_skill_ids: [...submission.evaluation.unmatched_assessment_skill_ids],
+        }
+      : null,
     responses_snapshot: submission.responses_snapshot.map((item) => ({ ...item })),
   };
 }
@@ -218,7 +230,7 @@ function serializeAttempt(attempt: AssessmentAttemptRecord) {
   };
 }
 
-function paginate<T>(items: T[], pageParam: unknown, basePath: string) {
+export function paginate<T>(items: T[], pageParam: unknown, basePath: string) {
   const page = Math.max(1, Number(pageParam) || 1);
   const start = (page - 1) * PAGE_SIZE;
   const results = items.slice(start, start + PAGE_SIZE);
@@ -1144,6 +1156,10 @@ assessmentsRouter.post(
       attempt.status = 'SUBMITTED';
       attempt.updated_at = ts;
 
+      if (!requiresManualEvaluation && passed === true) {
+        verifyMatchingCandidateSkills(candidateId, assessment.skillIds, ts);
+      }
+
       const submission: SubmissionRecord = {
         id: randomUUID(),
         attempt_id: attempt.id,
@@ -1164,6 +1180,13 @@ assessmentsRouter.post(
         answered_tasks: answeredTasks,
         total_tasks: tasks.length,
         passed,
+        manual_score: requiresManualEvaluation ? null : 0,
+        final_score: requiresManualEvaluation ? null : objectiveScore,
+        final_percentage: requiresManualEvaluation ? null : objectivePercentage,
+        reviewer_id: null,
+        reviewed_at: null,
+        overall_feedback: null,
+        evaluation: null,
         responses_snapshot: snapshot,
         created_at: ts,
         updated_at: ts,
