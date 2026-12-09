@@ -4,6 +4,10 @@ import type {
   AdminAttemptIntegrityDetailResponse,
   AdminAttemptsListResponse,
   AdminEmployerShortlistResponse,
+  AdminAppealDecisionPayload,
+  AdminAppealDecisionResponse,
+  AdminIntegrityAppealDetailResponse,
+  AdminIntegrityAppealListResponse,
   AdminIntegrityDecisionPayload,
   AdminIntegrityDecisionResponse,
   AdminIntegrityReviewListResponse,
@@ -12,6 +16,7 @@ import type {
   AdminUserListResponse,
   ListAdminAttemptsParams,
   ListAdminEmployerShortlistParams,
+  ListAdminIntegrityAppealsParams,
   ListAdminIntegrityReviewsParams,
   ListAdminUsersParams,
 } from './types';
@@ -190,3 +195,58 @@ export async function submitAdminIntegrityDecision(
     },
   );
 }
+
+export async function listAdminIntegrityAppeals(
+  params: ListAdminIntegrityAppealsParams = {},
+): Promise<AdminIntegrityAppealListResponse> {
+  const query = new URLSearchParams();
+  if (params.status) {
+    query.set('status', params.status);
+  }
+  if (params.original_decision_status) {
+    query.set('original_decision_status', params.original_decision_status);
+  }
+  if (params.search?.trim()) {
+    query.set('search', params.search.trim());
+  }
+  if (params.page && params.page > 0) {
+    query.set('page', String(params.page));
+  }
+  if (params.page_size && params.page_size > 0) {
+    query.set('page_size', String(params.page_size));
+  }
+
+  const queryString = query.toString();
+  const path = queryString
+    ? `/v1/admin/integrity-appeals/?${queryString}`
+    : '/v1/admin/integrity-appeals/';
+
+  return authenticatedRequest<AdminIntegrityAppealListResponse>(path, {
+    method: 'GET',
+  });
+}
+
+export async function getAdminIntegrityAppeal(
+  appealId: string,
+): Promise<AdminIntegrityAppealDetailResponse> {
+  return authenticatedRequest<AdminIntegrityAppealDetailResponse>(
+    `/v1/admin/integrity-appeals/${encodeURIComponent(appealId)}/`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
+export async function submitAdminAppealDecision(
+  appealId: string,
+  payload: AdminAppealDecisionPayload,
+): Promise<AdminAppealDecisionResponse> {
+  return authenticatedRequest<AdminAppealDecisionResponse>(
+    `/v1/admin/integrity-appeals/${encodeURIComponent(appealId)}/decision/`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+

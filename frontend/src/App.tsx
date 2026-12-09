@@ -5,6 +5,8 @@ import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
 import { RoleRoute } from './features/auth/components/RoleRoute';
 import { AdminAttemptsPage } from './features/admin/pages/AdminAttemptsPage';
 import { AdminEmployersPage } from './features/admin/pages/AdminEmployersPage';
+import { AdminIntegrityAppealDetailPage } from './features/admin/pages/AdminIntegrityAppealDetailPage';
+import { AdminIntegrityAppealsPage } from './features/admin/pages/AdminIntegrityAppealsPage';
 import { AdminIntegrityDetailPage } from './features/admin/pages/AdminIntegrityDetailPage';
 import { AdminIntegrityReviewsPage } from './features/admin/pages/AdminIntegrityReviewsPage';
 import { AdminUsersPage } from './features/admin/pages/AdminUsersPage';
@@ -80,6 +82,11 @@ export function AppRoutes() {
             <Route
               path="/admin/integrity-reviews/:attemptId"
               element={<AdminIntegrityDetailPage />}
+            />
+            <Route path="/admin/integrity-appeals" element={<AdminIntegrityAppealsPage />} />
+            <Route
+              path="/admin/integrity-appeals/:appealId"
+              element={<AdminIntegrityAppealDetailPage />}
             />
             <Route path="/admin/submissions" element={<AdminSubmissionsPage />} />
             <Route path="/admin/skills" element={<AdminSkillsPage />} />

@@ -12,6 +12,7 @@ import type {
   AttemptResponse,
   CandidateAssessmentDetail,
   CandidateAssessmentSummary,
+  CandidateIntegrityAppealState,
   CandidateIntegrityReview,
   CandidateTask,
   EvaluationCriterion,
@@ -123,6 +124,28 @@ export function getCandidateAttemptIntegrityReview(
   return authenticatedRequest<CandidateIntegrityReview>(
     `/v1/candidate/attempts/${encodeURIComponent(attemptId)}/integrity-review/`,
     { method: 'GET' },
+  );
+}
+
+export function getCandidateAttemptAppeal(
+  attemptId: string,
+): Promise<CandidateIntegrityAppealState> {
+  return authenticatedRequest<CandidateIntegrityAppealState>(
+    `/v1/candidate/attempts/${encodeURIComponent(attemptId)}/integrity-review/appeal/`,
+    { method: 'GET' },
+  );
+}
+
+export function submitCandidateAttemptAppeal(
+  attemptId: string,
+  explanation: string,
+): Promise<CandidateIntegrityAppealState> {
+  return authenticatedRequest<CandidateIntegrityAppealState>(
+    `/v1/candidate/attempts/${encodeURIComponent(attemptId)}/integrity-review/appeal/`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ explanation }),
+    },
   );
 }
 

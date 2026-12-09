@@ -511,3 +511,140 @@ export interface AdminIntegrityDecisionResponse extends AdminIntegrityReviewReco
   review: AdminIntegrityReviewRecord;
   audit_entry: AdminIntegrityReviewAuditEntry;
 }
+
+export type IntegrityAppealStatus = 'SUBMITTED' | 'UNDER_REVIEW' | 'UPHELD' | 'OVERTURNED';
+
+export type AdminAppealDecisionTargetStatus = 'UNDER_REVIEW' | 'UPHELD' | 'OVERTURNED';
+
+export type IntegrityAppealAuditAction =
+  | 'APPEAL_SUBMITTED'
+  | 'STATUS_CHANGED'
+  | 'DECISION_RECORDED';
+
+export interface AdminIntegrityAppealQueueItem {
+  id: string;
+  attempt_id: string;
+  attempt_number: number | null;
+  review_id: string;
+  original_decision_status: IntegrityReviewStatus;
+  status: IntegrityAppealStatus;
+  created_at: string;
+  updated_at: string;
+  final_decision_at: string | null;
+  reviewer_id: string | null;
+  candidate: {
+    id: string;
+    first_name: string;
+    last_name: string;
+    full_name: string;
+    email: string;
+  };
+  assessment: {
+    id: string;
+    title: string;
+    difficulty: string;
+  };
+}
+
+export interface AdminIntegrityAppealSummaryCounts {
+  total: number;
+  submitted: number;
+  under_review: number;
+  upheld: number;
+  overturned: number;
+  by_status: Record<IntegrityAppealStatus, number>;
+}
+
+export interface AdminIntegrityAppealListResponse {
+  count: number;
+  current_page_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  next: string | null;
+  previous: string | null;
+  summary: AdminIntegrityAppealSummaryCounts;
+  results: AdminIntegrityAppealQueueItem[];
+}
+
+export interface ListAdminIntegrityAppealsParams {
+  status?: IntegrityAppealStatus | '';
+  original_decision_status?: IntegrityReviewStatus | '';
+  search?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface AdminIntegrityAppealRecord {
+  id: string;
+  attempt_id: string;
+  review_id: string;
+  assessment_id: string;
+  candidate_id: string;
+  original_decision_status: IntegrityReviewStatus;
+  explanation: string;
+  status: IntegrityAppealStatus;
+  created_at: string;
+  updated_at: string;
+  final_decision_at: string | null;
+  reviewer_id: string | null;
+  admin_rationale: string | null;
+}
+
+export interface AdminIntegrityAppealAuditEntry {
+  id: string;
+  appeal_id: string;
+  attempt_id: string;
+  review_id: string;
+  actor_id: string | null;
+  actor_role: 'CANDIDATE' | 'ADMIN' | 'SYSTEM';
+  action: IntegrityAppealAuditAction;
+  previous_status: IntegrityAppealStatus | null;
+  new_status: IntegrityAppealStatus;
+  explanation: string;
+  created_at: string;
+}
+
+export interface AdminIntegrityAppealDetailResponse {
+  appeal: AdminIntegrityAppealRecord;
+  candidate: {
+    id: string;
+    first_name: string;
+    last_name: string;
+    full_name: string;
+    email: string;
+  };
+  assessment: {
+    id: string;
+    title: string;
+    difficulty: string;
+    camera_policy: IntegrityCameraPolicy;
+  };
+  attempt: {
+    id: string;
+    attempt_number: number | null;
+    status: AttemptMonitoringStatus | null;
+    started_at: string | null;
+    expires_at: string | null;
+  };
+  original_review: {
+    id: string;
+    status: IntegrityReviewStatus;
+    created_at: string;
+    updated_at: string;
+    latest_decision_at: string | null;
+    reviewer_id: string | null;
+  } | null;
+  audit_history: AdminIntegrityAppealAuditEntry[];
+}
+
+export interface AdminAppealDecisionPayload {
+  status: AdminAppealDecisionTargetStatus;
+  rationale: string;
+}
+
+export interface AdminAppealDecisionResponse extends AdminIntegrityAppealRecord {
+  appeal: AdminIntegrityAppealRecord;
+  audit_entry: AdminIntegrityAppealAuditEntry;
+}
+

@@ -99,6 +99,43 @@ export interface IntegrityReviewAuditRecord {
   created_at: string;
 }
 
+export type IntegrityAppealStatus = 'SUBMITTED' | 'UNDER_REVIEW' | 'UPHELD' | 'OVERTURNED';
+
+export type IntegrityAppealAuditAction =
+  | 'APPEAL_SUBMITTED'
+  | 'STATUS_CHANGED'
+  | 'DECISION_RECORDED';
+
+export interface IntegrityAppealRecord {
+  id: string;
+  attempt_id: string;
+  review_id: string;
+  assessment_id: string;
+  candidate_id: string;
+  original_decision_status: IntegrityReviewStatus;
+  explanation: string;
+  status: IntegrityAppealStatus;
+  created_at: string;
+  updated_at: string;
+  final_decision_at: string | null;
+  reviewer_id: string | null;
+  admin_rationale: string | null;
+}
+
+export interface IntegrityAppealAuditRecord {
+  id: string;
+  appeal_id: string;
+  attempt_id: string;
+  review_id: string;
+  actor_id: string | null;
+  actor_role: 'CANDIDATE' | 'ADMIN' | 'SYSTEM';
+  action: IntegrityAppealAuditAction;
+  previous_status: IntegrityAppealStatus | null;
+  new_status: IntegrityAppealStatus;
+  explanation: string;
+  created_at: string;
+}
+
 export interface RevokedTokenEntry {
   jti: string;
   userId: string;
@@ -435,6 +472,9 @@ export const store = {
   integrityEventsByAttemptId: new Map<string, string[]>(),
   integrityReviews: new Map<string, IntegrityReviewRecord>(),
   integrityReviewAuditLogs: new Map<string, IntegrityReviewAuditRecord>(),
+  integrityAppeals: new Map<string, IntegrityAppealRecord>(),
+  integrityAppealsByAttemptId: new Map<string, string>(),
+  integrityAppealAuditLogs: new Map<string, IntegrityAppealAuditRecord>(),
   submissions: new Map<string, SubmissionRecord>(),
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
   skillEvidence: new Map<string, SkillEvidenceRecord>(),
@@ -549,6 +589,55 @@ export function getIntegrityReviewAuditLogsForAttempt(
   const logs: IntegrityReviewAuditRecord[] = [];
   for (const entry of store.integrityReviewAuditLogs.values()) {
     if (entry.attempt_id === attemptId) {
+      logs.push({ ...entry });
+    }
+  }
+  logs.sort((a, b) => {
+    const timeA = Date.parse(a.created_at);
+    const timeB = Date.parse(b.created_at);
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+  });
+  return logs;
+}
+
+export function findIntegrityAppealByAttemptId(
+  attemptId: string,
+): IntegrityAppealRecord | undefined {
+  const indexedId = store.integrityAppealsByAttemptId.get(attemptId);
+  if (indexedId) {
+    const record = store.integrityAppeals.get(indexedId);
+    if (record && record.attempt_id === attemptId) {
+      return record;
+    }
+  }
+  for (const appeal of store.integrityAppeals.values()) {
+    if (appeal.attempt_id === attemptId) {
+      return appeal;
+    }
+  }
+  return undefined;
+}
+
+export function findIntegrityAppealByReviewId(
+  reviewId: string,
+): IntegrityAppealRecord | undefined {
+  for (const appeal of store.integrityAppeals.values()) {
+    if (appeal.review_id === reviewId) {
+      return appeal;
+    }
+  }
+  return undefined;
+}
+
+export function getIntegrityAppealAuditLogsForAppeal(
+  appealId: string,
+): IntegrityAppealAuditRecord[] {
+  const logs: IntegrityAppealAuditRecord[] = [];
+  for (const entry of store.integrityAppealAuditLogs.values()) {
+    if (entry.appeal_id === appealId) {
       logs.push({ ...entry });
     }
   }
@@ -1185,6 +1274,9 @@ export function clearStore(): void {
   store.integrityEventsByAttemptId.clear();
   store.integrityReviews.clear();
   store.integrityReviewAuditLogs.clear();
+  store.integrityAppeals.clear();
+  store.integrityAppealsByAttemptId.clear();
+  store.integrityAppealAuditLogs.clear();
   store.submissions.clear();
   store.evaluations.clear();
   store.skillEvidence.clear();

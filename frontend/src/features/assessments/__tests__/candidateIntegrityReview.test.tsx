@@ -184,6 +184,22 @@ describe('Candidate Integrity Review Visibility — Milestone 5A Frontend', () =
         if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/')) {
           return jsonResponse(reviewPayload);
         }
+        if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/appeal/')) {
+          return jsonResponse({
+            attempt_id: 'attempt-1',
+            attempt_number: 1,
+            assessment_id: 'assess-1',
+            assessment_title: 'Backend API Architecture',
+            review_status: status,
+            has_appeal: false,
+            is_eligible: status === 'WARNING_ISSUED' || status === 'VIOLATION_CONFIRMED',
+            ineligible_reason:
+              status === 'WARNING_ISSUED' || status === 'VIOLATION_CONFIRMED'
+                ? null
+                : 'Appeals are not available for this status.',
+            appeal: null,
+          });
+        }
         return jsonResponse({ detail: 'Unhandled' }, 500);
       });
 
@@ -273,6 +289,19 @@ describe('Candidate Integrity Review Visibility — Milestone 5A Frontend', () =
             'Your assessment integrity review has been completed. No integrity violation was confirmed.',
         });
       }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/appeal/')) {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          review_status: 'CLEARED',
+          has_appeal: false,
+          is_eligible: false,
+          ineligible_reason: 'Cleared integrity reviews are not eligible for appeal.',
+          appeal: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -331,6 +360,19 @@ describe('Candidate Integrity Review Visibility — Milestone 5A Frontend', () =
             latest_decision_at: '2026-12-08T11:00:00Z',
             outcome_explanation:
               'Your assessment integrity review has been completed. No integrity violation was confirmed.',
+          });
+        }
+        if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/appeal/')) {
+          return jsonResponse({
+            attempt_id: 'attempt-1',
+            attempt_number: 1,
+            assessment_id: 'assess-1',
+            assessment_title: 'Backend API Architecture',
+            review_status: 'CLEARED',
+            has_appeal: false,
+            is_eligible: false,
+            ineligible_reason: 'Cleared integrity reviews are not eligible for appeal.',
+            appeal: null,
           });
         }
         return jsonResponse({ detail: 'Unhandled' }, 500);

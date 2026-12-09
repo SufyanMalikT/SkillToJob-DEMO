@@ -432,6 +432,12 @@ export function AdminIntegrityReviewsPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
+          <Link
+            to="/admin/integrity-appeals"
+            className="inline-flex h-8 items-center justify-center rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-xs font-semibold text-ink-primary whitespace-nowrap transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+          >
+            Integrity Appeals
+          </Link>
           <Button
             variant="secondary"
             size="sm"

@@ -12,10 +12,12 @@ import {
   getAttemptTasks,
   getCandidateAssessment,
   getCandidateAttempt,
+  getCandidateAttemptAppeal,
   getCandidateAttemptIntegrityReview,
   listCandidateAttempts,
   saveAttemptResponse,
   submitAssessmentAttempt,
+  submitCandidateAttemptAppeal,
 } from '../assessmentsApi';
 import { DifficultyBadge, TaskTypeBadge } from '../components/AssessmentBadges';
 import { CandidateIntegrityReviewCard } from '../components/CandidateIntegrityReviewCard';
@@ -30,6 +32,7 @@ import type {
   AttemptResponse,
   CameraPolicy,
   CandidateAssessmentDetail,
+  CandidateIntegrityAppealState,
   CandidateIntegrityReview,
   CandidateTask,
 } from '../types';
@@ -103,32 +106,95 @@ export function AssessmentAttemptPage() {
   const [integrityReview, setIntegrityReview] = useState<CandidateIntegrityReview | null>(null);
   const [integrityReviewLoading, setIntegrityReviewLoading] = useState(false);
   const [integrityReviewError, setIntegrityReviewError] = useState<string | null>(null);
+  const [appealState, setAppealState] = useState<CandidateIntegrityAppealState | null>(null);
+  const [appealLoading, setAppealLoading] = useState(false);
+  const [appealError, setAppealError] = useState<string | null>(null);
+  const [appealSubmitError, setAppealSubmitError] = useState<string | null>(null);
+  const [justSubmittedAppeal, setJustSubmittedAppeal] = useState(false);
 
-  const loadIntegrityReview = useCallback(async (targetAttemptId: string, isCancelled?: () => boolean) => {
-    setIntegrityReviewLoading(true);
-    setIntegrityReviewError(null);
+  const loadAppealState = useCallback(async (targetAttemptId: string, isCancelled?: () => boolean) => {
+    setAppealLoading(true);
+    setAppealError(null);
     try {
-      const reviewData = await getCandidateAttemptIntegrityReview(targetAttemptId);
+      const nextAppealState = await getCandidateAttemptAppeal(targetAttemptId);
       if (isCancelled?.()) {
         return;
       }
-      setIntegrityReview(reviewData);
+      setAppealState(nextAppealState);
     } catch (err) {
       if (isCancelled?.()) {
         return;
       }
-      setIntegrityReview(null);
+      setAppealState(null);
       if (err instanceof AuthApiError) {
-        setIntegrityReviewError(err.message);
+        setAppealError(err.message);
       } else {
-        setIntegrityReviewError('Unable to load integrity review status.');
+        setAppealError('Unable to load integrity appeal status.');
       }
     } finally {
       if (!isCancelled?.()) {
-        setIntegrityReviewLoading(false);
+        setAppealLoading(false);
       }
     }
   }, []);
+
+  const loadIntegrityReview = useCallback(
+    async (targetAttemptId: string, isCancelled?: () => boolean) => {
+      setIntegrityReviewLoading(true);
+      setIntegrityReviewError(null);
+      try {
+        const reviewData = await getCandidateAttemptIntegrityReview(targetAttemptId);
+        if (isCancelled?.()) {
+          return;
+        }
+        setIntegrityReview(reviewData);
+        if (reviewData.has_review) {
+          void loadAppealState(targetAttemptId, isCancelled);
+        } else {
+          setAppealState(null);
+          setAppealError(null);
+        }
+      } catch (err) {
+        if (isCancelled?.()) {
+          return;
+        }
+        setIntegrityReview(null);
+        setAppealState(null);
+        if (err instanceof AuthApiError) {
+          setIntegrityReviewError(err.message);
+        } else {
+          setIntegrityReviewError('Unable to load integrity review status.');
+        }
+      } finally {
+        if (!isCancelled?.()) {
+          setIntegrityReviewLoading(false);
+        }
+      }
+    },
+    [loadAppealState],
+  );
+
+  const handleSubmitAppeal = useCallback(
+    async (explanation: string) => {
+      if (!attempt) {
+        return;
+      }
+      setAppealSubmitError(null);
+      try {
+        const created = await submitCandidateAttemptAppeal(attempt.id, explanation);
+        setAppealState(created);
+        setJustSubmittedAppeal(true);
+      } catch (err) {
+        if (err instanceof AuthApiError) {
+          setAppealSubmitError(err.message);
+        } else {
+          setAppealSubmitError('Unable to submit your appeal right now. Please try again.');
+        }
+        throw err;
+      }
+    },
+    [attempt],
+  );
 
   const hydrateAttemptData = useCallback(
     (
@@ -247,6 +313,8 @@ export function AssessmentAttemptPage() {
           } else {
             setIntegrityReview(null);
             setIntegrityReviewError(null);
+            setAppealState(null);
+            setAppealError(null);
           }
         }
       } catch (err) {
@@ -718,6 +786,13 @@ export function AssessmentAttemptPage() {
           fallbackAssessmentTitle={resolvedTitle}
           fallbackAttemptNumber={attempt.attempt_number}
           onRetry={() => void loadIntegrityReview(attempt.id)}
+          appealState={appealState}
+          appealLoading={appealLoading}
+          appealError={appealError}
+          onRetryAppeal={() => void loadAppealState(attempt.id)}
+          onSubmitAppeal={handleSubmitAppeal}
+          appealSubmitError={appealSubmitError}
+          justSubmittedAppeal={justSubmittedAppeal}
         />
       )}
 

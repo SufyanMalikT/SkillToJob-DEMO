@@ -298,3 +298,32 @@ export interface CandidateIntegrityReview {
   outcome_explanation: string | null;
 }
 
+export type IntegrityAppealStatus = 'SUBMITTED' | 'UNDER_REVIEW' | 'UPHELD' | 'OVERTURNED';
+
+export interface CandidateIntegrityAppeal {
+  id: string;
+  attempt_id: string;
+  review_id: string;
+  original_decision_status: IntegrityReviewStatus;
+  status: IntegrityAppealStatus;
+  is_pending: boolean;
+  explanation: string;
+  outcome_explanation: string;
+  created_at: string;
+  updated_at: string;
+  final_decision_at: string | null;
+}
+
+export interface CandidateIntegrityAppealState {
+  attempt_id: string;
+  attempt_number: number;
+  assessment_id: string;
+  assessment_title: string;
+  review_status: IntegrityReviewStatus | null;
+  has_appeal: boolean;
+  is_eligible: boolean;
+  ineligible_reason: string | null;
+  appeal: CandidateIntegrityAppeal | null;
+}
+
+

@@ -205,6 +205,7 @@ export function AppLayout() {
               { to: '/admin/assessments', label: 'Manage Assessments', icon: <NavIcon path="assessments" /> },
               { to: '/admin/attempts', label: 'Assessment Attempts', icon: <NavIcon path="attempts" /> },
               { to: '/admin/integrity-reviews', label: 'Integrity Reviews', icon: <NavIcon path="integrity" /> },
+              { to: '/admin/integrity-appeals', label: 'Integrity Appeals', icon: <NavIcon path="integrity" /> },
               { to: '/admin/submissions', label: 'Review Submissions', icon: <NavIcon path="submissions" /> },
               { to: '/admin/skills', label: 'Skill Catalog', icon: <NavIcon path="skills" /> },
             ]
