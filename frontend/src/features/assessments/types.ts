@@ -1,5 +1,6 @@
 export type AssessmentDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
 export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type CameraPolicy = 'OPTIONAL' | 'REQUIRED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
 export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
@@ -51,6 +52,7 @@ export interface CandidateAssessmentSummary {
   duration_minutes: number;
   max_attempts: number;
   passing_score: number;
+  camera_policy?: CameraPolicy;
   status: AssessmentStatus;
   task_count: number;
   attempts_used: number;
@@ -128,6 +130,9 @@ export interface AssessmentAttempt {
   assessment: string;
   assessment_title: string;
   assessment_difficulty?: AssessmentDifficulty;
+  assessment_camera_policy?: CameraPolicy;
+  integrity_review_required?: boolean;
+  camera_interrupted_at?: string | null;
   candidate: string;
   attempt_number: number;
   status: AttemptStatus;
@@ -176,6 +181,7 @@ export interface AdminAssessmentSummary {
   duration_minutes: number;
   max_attempts: number;
   passing_score: number;
+  camera_policy?: CameraPolicy;
   status: AssessmentStatus;
   task_count: number;
   attempt_count: number;
@@ -198,6 +204,7 @@ export interface AdminAssessmentPayload {
   duration_minutes: number;
   max_attempts: number;
   passing_score: number;
+  camera_policy?: CameraPolicy;
 }
 
 export interface AdminTaskPayload {
@@ -232,4 +239,41 @@ export interface AssessmentFilterParams {
   difficulty?: AssessmentDifficulty | '';
   page?: number;
   status?: AssessmentStatus | '';
+}
+
+export type IntegrityEventCategory = 'BROWSER' | 'CAMERA';
+
+export type IntegrityEventType =
+  | 'TAB_HIDDEN'
+  | 'TAB_VISIBLE'
+  | 'WINDOW_BLUR'
+  | 'WINDOW_FOCUS'
+  | 'FACE_NOT_DETECTED'
+  | 'MULTIPLE_FACES_DETECTED'
+  | 'FACE_DETECTED'
+  | 'CAMERA_PERMISSION_DENIED'
+  | 'CAMERA_DISCONNECTED';
+
+export interface IntegrityEventMetadata {
+  duration_ms?: number;
+  confidence?: number;
+  face_count?: number;
+  reason?: string;
+  detector_backend?: 'mediapipe' | 'native' | 'unavailable';
+}
+
+export interface RecordIntegrityEventPayload {
+  event_type: IntegrityEventType;
+  category?: IntegrityEventCategory;
+  metadata?: IntegrityEventMetadata;
+}
+
+export interface IntegrityEventResponse {
+  id: string;
+  attempt_id: string;
+  category: IntegrityEventCategory;
+  event_type: IntegrityEventType;
+  recorded_at: string;
+  metadata: IntegrityEventMetadata;
+  trust_level: 'CLIENT_OBSERVATION';
 }

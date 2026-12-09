@@ -9,6 +9,7 @@ import {
   hasMetPassingThreshold,
   nowIso,
   reconcileAssessmentEvidence,
+  resolveCameraPolicy,
   slugify,
   store,
   type AssessmentAttemptRecord,
@@ -16,6 +17,7 @@ import {
   type AssessmentRecord,
   type AssessmentTaskRecord,
   type AttemptResponseRecord,
+  type CameraPolicy,
   type EvaluationCriterionRecord,
   type SubmissionRecord,
   type SubmissionStatus,
@@ -32,6 +34,7 @@ const VALID_DIFFICULTIES = new Set<AssessmentDifficulty>([
   'ADVANCED',
   'EXPERT',
 ]);
+const VALID_CAMERA_POLICIES = new Set<CameraPolicy>(['OPTIONAL', 'REQUIRED']);
 const VALID_TASK_TYPES = new Set<TaskType>([
   'MULTIPLE_CHOICE',
   'SHORT_ANSWER',
@@ -134,6 +137,7 @@ function serializeAdminAssessmentSummary(a: AssessmentRecord) {
     duration_minutes: a.duration_minutes,
     max_attempts: a.max_attempts,
     passing_score: a.passing_score,
+    camera_policy: resolveCameraPolicy(a.camera_policy),
     status: a.status,
     task_count: getAssessmentTasks(a.id).length,
     attempt_count: getAssessmentAttempts(a.id).length,
@@ -191,6 +195,7 @@ function serializeCandidateAssessmentSummary(a: AssessmentRecord, candidateId: s
     duration_minutes: a.duration_minutes,
     max_attempts: a.max_attempts,
     passing_score: a.passing_score,
+    camera_policy: resolveCameraPolicy(a.camera_policy),
     status: a.status,
     task_count: getAssessmentTasks(a.id).length,
     attempts_used: attempts.length,
@@ -285,6 +290,11 @@ function serializeAttempt(attempt: AssessmentAttemptRecord) {
     assessment: attempt.assessmentId,
     assessment_title: assessment?.title ?? '',
     assessment_difficulty: assessment?.difficulty ?? 'INTERMEDIATE',
+    assessment_camera_policy: resolveCameraPolicy(
+      attempt.camera_policy ?? assessment?.camera_policy,
+    ),
+    integrity_review_required: Boolean(attempt.integrity_review_required),
+    camera_interrupted_at: attempt.camera_interrupted_at ?? null,
     candidate: attempt.candidateId,
     attempt_number: attempt.attempt_number,
     status: attempt.status,
@@ -389,6 +399,12 @@ assessmentsRouter.post(
     const durationMinutes = Number(body.duration_minutes ?? 30);
     const maxAttempts = Number(body.max_attempts ?? 3);
     const passingScore = Number(body.passing_score ?? 70);
+    const cameraPolicyRaw =
+      body.camera_policy === undefined
+        ? 'OPTIONAL'
+        : typeof body.camera_policy === 'string'
+          ? body.camera_policy.trim()
+          : '';
 
     const errors: Record<string, string[]> = {};
     if (!title) errors.title = ['Assessment title cannot be blank.'];
@@ -398,6 +414,9 @@ assessmentsRouter.post(
     }
     if (!VALID_DIFFICULTIES.has(difficultyRaw as AssessmentDifficulty)) {
       errors.difficulty = ['Invalid difficulty choice.'];
+    }
+    if (!VALID_CAMERA_POLICIES.has(cameraPolicyRaw as CameraPolicy)) {
+      errors.camera_policy = ['Invalid camera_policy choice. Expected OPTIONAL or REQUIRED.'];
     }
     if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 480) {
       errors.duration_minutes = ['Duration must be between 1 and 480 minutes.'];
@@ -441,6 +460,7 @@ assessmentsRouter.post(
       duration_minutes: durationMinutes,
       max_attempts: maxAttempts,
       passing_score: passingScore,
+      camera_policy: cameraPolicyRaw as CameraPolicy,
       status: 'DRAFT',
       created_by: req.user!.id,
       published_at: null,
@@ -549,6 +569,16 @@ assessmentsRouter.patch(
       }
     }
 
+    let nextCameraPolicy = resolveCameraPolicy(record.camera_policy);
+    if (body.camera_policy !== undefined) {
+      const policy = typeof body.camera_policy === 'string' ? body.camera_policy.trim() : '';
+      if (!VALID_CAMERA_POLICIES.has(policy as CameraPolicy)) {
+        errors.camera_policy = ['Invalid camera_policy choice. Expected OPTIONAL or REQUIRED.'];
+      } else {
+        nextCameraPolicy = policy as CameraPolicy;
+      }
+    }
+
     let nextSkillIds = record.skillIds;
     if (body.skill_ids !== undefined) {
       if (!Array.isArray(body.skill_ids)) {
@@ -576,6 +606,7 @@ assessmentsRouter.patch(
     record.duration_minutes = nextDuration;
     record.max_attempts = nextMaxAttempts;
     record.passing_score = nextPassingScore;
+    record.camera_policy = nextCameraPolicy;
     record.skillIds = nextSkillIds;
     record.updated_at = nowIso();
     res.status(200).json(serializeAdminAssessmentDetail(record));
@@ -1215,6 +1246,17 @@ assessmentsRouter.post(
       return;
     }
 
+    const cameraPolicy = resolveCameraPolicy(assessment.camera_policy);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (cameraPolicy === 'REQUIRED' && body.camera_ready !== true) {
+      res.status(400).json({
+        detail:
+          'Camera monitoring must be enabled in your browser before starting this assessment.',
+        camera_policy: 'REQUIRED',
+      });
+      return;
+    }
+
     const maxNum = existingAttempts.reduce((m, a) => Math.max(m, a.attempt_number), 0);
     const now = new Date();
     const expires = new Date(now.getTime() + assessment.duration_minutes * 60 * 1000);
@@ -1224,6 +1266,9 @@ assessmentsRouter.post(
       candidateId,
       attempt_number: maxNum + 1,
       status: 'IN_PROGRESS',
+      camera_policy: cameraPolicy,
+      integrity_review_required: false,
+      camera_interrupted_at: null,
       started_at: now.toISOString(),
       expires_at: expires.toISOString(),
       created_at: now.toISOString(),

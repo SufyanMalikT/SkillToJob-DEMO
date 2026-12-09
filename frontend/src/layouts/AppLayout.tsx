@@ -101,6 +101,14 @@ function NavIcon({ path }: { path: string }) {
           <path d="m2 12 10 5 10-5" />
         </svg>
       );
+    case 'integrity':
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="M12 8v4" />
+          <path d="M12 16h.01" />
+        </svg>
+      );
     case 'account':
     default:
       return (
@@ -196,6 +204,7 @@ export function AppLayout() {
               { to: '/admin/employers', label: 'Employers', icon: <NavIcon path="employers" /> },
               { to: '/admin/assessments', label: 'Manage Assessments', icon: <NavIcon path="assessments" /> },
               { to: '/admin/attempts', label: 'Assessment Attempts', icon: <NavIcon path="attempts" /> },
+              { to: '/admin/integrity-reviews', label: 'Integrity Reviews', icon: <NavIcon path="integrity" /> },
               { to: '/admin/submissions', label: 'Review Submissions', icon: <NavIcon path="submissions" /> },
               { to: '/admin/skills', label: 'Skill Catalog', icon: <NavIcon path="skills" /> },
             ]

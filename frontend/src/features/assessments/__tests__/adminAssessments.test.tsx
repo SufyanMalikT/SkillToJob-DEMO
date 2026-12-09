@@ -424,4 +424,88 @@ describe('Admin Assessment Management & Route Protection', () => {
       true,
     );
   }, 15000);
+
+  it('allows admin to configure REQUIRED camera monitoring policy and persists Camera Required badge', async () => {
+    const user = userEvent.setup();
+    setTokens({ access: 'admin-access', refresh: 'admin-refresh' });
+
+    let assessmentsList: AdminAssessmentSummary[] = [];
+    let currentDetail: AdminAssessmentDetail | null = null;
+    let capturedCreateBody: Record<string, unknown> | null = null;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.endsWith('/v1/auth/me/') && method === 'GET') {
+        return jsonResponse(adminUser);
+      }
+      if (url.endsWith('/v1/skills/') && method === 'GET') {
+        return jsonResponse([
+          { id: 'skill-1', name: 'Django', category: 'Backend', description: '' },
+        ]);
+      }
+      if (url.endsWith('/v1/admin/assessments/') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        capturedCreateBody = body;
+        currentDetail = {
+          id: 'assess-cam-req',
+          title: String(body.title),
+          slug: 'camera-required-assessment',
+          description: String(body.description),
+          instructions: '',
+          skills: [{ id: 'skill-1', name: 'Django', category: 'Backend' }],
+          difficulty: 'INTERMEDIATE',
+          duration_minutes: 30,
+          max_attempts: 2,
+          passing_score: 70,
+          camera_policy: (body.camera_policy as 'OPTIONAL' | 'REQUIRED') ?? 'OPTIONAL',
+          status: 'DRAFT',
+          task_count: 0,
+          attempt_count: 0,
+          published_at: null,
+          archived_at: null,
+          created_at: '2026-12-09T00:00:00Z',
+          updated_at: '2026-12-09T00:00:00Z',
+          tasks: [],
+        };
+        assessmentsList = [currentDetail];
+        return jsonResponse(currentDetail, 201);
+      }
+      if (url.endsWith('/v1/admin/assessments/assess-cam-req/') && method === 'GET') {
+        return jsonResponse(currentDetail);
+      }
+      if (url.includes('/v1/admin/assessments/') && method === 'GET') {
+        return jsonResponse({
+          count: assessmentsList.length,
+          next: null,
+          previous: null,
+          results: assessmentsList,
+        });
+      }
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/admin/assessments']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Manage Assessments' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Title'), 'Camera Verified Challenge');
+    await user.type(screen.getByLabelText('Description'), 'Requires active camera monitoring.');
+    await user.selectOptions(screen.getByLabelText('Camera Monitoring Policy'), 'REQUIRED');
+    await user.click(screen.getByRole('checkbox', { name: 'Django' }));
+    await user.click(screen.getByRole('button', { name: 'Create Draft Assessment' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Created draft assessment "Camera Verified Challenge".',
+    );
+    expect(capturedCreateBody?.camera_policy).toBe('REQUIRED');
+    expect(screen.getByText('Camera Required')).toBeInTheDocument();
+  });
 });

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { ErrorAlert, SuccessBanner } from '../../../components/ui/StateFeedback';
@@ -17,11 +18,15 @@ import {
 } from '../assessmentsApi';
 import { DifficultyBadge, TaskTypeBadge } from '../components/AssessmentBadges';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { IntegrityMonitorPanel } from '../components/IntegrityMonitorPanel';
 import { SubmissionSummaryCard } from '../components/SubmissionSummaryCard';
+import { useCameraIntegrityMonitor } from '../hooks/useCameraIntegrityMonitor';
+import { useScreenIntegrityMonitor } from '../hooks/useScreenIntegrityMonitor';
 import type {
   AssessmentAttempt,
   AssessmentSubmission,
   AttemptResponse,
+  CameraPolicy,
   CandidateAssessmentDetail,
   CandidateTask,
 } from '../types';
@@ -61,7 +66,12 @@ export function AssessmentAttemptPage() {
     id: string;
     attemptId?: string;
   }>();
+  const location = useLocation();
   const navigate = useNavigate();
+  const preflightPassed = Boolean(
+    (location.state as { cameraPreflightPassed?: boolean } | null)?.cameraPreflightPassed,
+  );
+  const autoPreflightTriedRef = useRef(false);
 
   const [assessment, setAssessment] = useState<CandidateAssessmentDetail | null>(null);
   const [attempt, setAttempt] = useState<AssessmentAttempt | null>(null);
@@ -226,6 +236,46 @@ export function AssessmentAttemptPage() {
     (attempt?.status === 'EXPIRED' || (attempt !== null && remainingSeconds <= 0));
   const isReadOnly = isExpired || isSubmitted;
   const isLowTime = !isReadOnly && remainingSeconds > 0 && remainingSeconds <= LOW_TIME_THRESHOLD_SECONDS;
+  const monitoringActive = Boolean(attempt && !isReadOnly && attempt.status === 'IN_PROGRESS');
+  const resolvedCameraPolicy: CameraPolicy =
+    assessment?.camera_policy ?? attempt?.assessment_camera_policy ?? 'OPTIONAL';
+  const isCameraRequired = resolvedCameraPolicy === 'REQUIRED';
+
+  const screenMonitor = useScreenIntegrityMonitor({
+    attemptId: attempt?.id ?? null,
+    active: monitoringActive,
+  });
+  const cameraMonitor = useCameraIntegrityMonitor({
+    attemptId: attempt?.id ?? null,
+    active: monitoringActive,
+  });
+
+  const { startCameraMonitoring } = cameraMonitor;
+
+  useEffect(() => {
+    if (
+      !preflightPassed ||
+      !monitoringActive ||
+      !isCameraRequired ||
+      autoPreflightTriedRef.current
+    ) {
+      return;
+    }
+    autoPreflightTriedRef.current = true;
+    void Promise.resolve().then(() => startCameraMonitoring());
+  }, [preflightPassed, monitoringActive, isCameraRequired, startCameraMonitoring]);
+
+  const isCameraGateBlocking =
+    monitoringActive &&
+    isCameraRequired &&
+    cameraMonitor.status !== 'active' &&
+    !cameraMonitor.hasActivatedInSession;
+
+  const hasMidAttemptCameraDisconnect =
+    monitoringActive &&
+    isCameraRequired &&
+    cameraMonitor.hasActivatedInSession &&
+    cameraMonitor.status === 'disconnected';
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'IN_PROGRESS') {
@@ -480,6 +530,7 @@ export function AssessmentAttemptPage() {
                 Attempt #{attempt.attempt_number}
               </p>
               <DifficultyBadge difficulty={resolvedDifficulty} />
+              {isCameraRequired && <Badge variant="self-reported">Camera Required</Badge>}
               {attemptStatusBadge}
             </div>
             <h1 className="mt-1.5 text-xl font-bold tracking-tight text-ink-primary sm:text-2xl">
@@ -524,7 +575,7 @@ export function AssessmentAttemptPage() {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={isReadOnly || saving || submitting}
+                disabled={isReadOnly || isCameraGateBlocking || saving || submitting}
                 onClick={() => {
                   setSubmitError(null);
                   setSubmitDialogOpen(true);
@@ -582,6 +633,30 @@ export function AssessmentAttemptPage() {
         </div>
       )}
 
+      {hasMidAttemptCameraDisconnect && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-status-danger-border bg-status-danger-bg px-4 py-3 text-sm text-status-danger-fg"
+        >
+          <div className="max-w-3xl">
+            <p className="font-semibold">Camera monitoring interrupted</p>
+            <p className="mt-0.5 text-xs leading-relaxed opacity-95">
+              Your camera connection ended unexpectedly during this required-camera attempt. This
+              interruption has been logged for review, your attempt has not been failed, and you
+              can reconnect your camera or continue submitting your saved responses.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void cameraMonitor.startCameraMonitoring()}
+          >
+            Reconnect Camera
+          </Button>
+        </div>
+      )}
+
       {submission && (
         <SubmissionSummaryCard
           submission={submission}
@@ -595,77 +670,171 @@ export function AssessmentAttemptPage() {
 
       {tasks.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <aside className="lg:sticky lg:top-6 lg:col-span-4 lg:self-start">
-            <Card className="p-4">
-              <div className="flex items-center justify-between gap-2 border-b border-line-subtle pb-3">
-                <h2 className="font-mono text-xs font-semibold tracking-wider text-ink-muted uppercase">
-                  Assessment Tasks
-                </h2>
-                <span className="font-mono text-xs text-ink-secondary tabular-nums">
-                  {savedTasksCount}/{tasks.length} saved
-                </span>
-              </div>
+          <aside className="space-y-4 lg:sticky lg:top-6 lg:col-span-4 lg:self-start">
+            {!isCameraGateBlocking && (
+              <Card className="p-4">
+                <div className="flex items-center justify-between gap-2 border-b border-line-subtle pb-3">
+                  <h2 className="font-mono text-xs font-semibold tracking-wider text-ink-muted uppercase">
+                    Assessment Tasks
+                  </h2>
+                  <span className="font-mono text-xs text-ink-secondary tabular-nums">
+                    {savedTasksCount}/{tasks.length} saved
+                  </span>
+                </div>
 
-              <nav aria-label="Assessment task navigation" className="mt-3 space-y-2">
-                {tasks.map((task, idx) => {
-                  const isSelected = idx === activeTaskIndex;
-                  const isDirty = !isReadOnly && dirtyTaskIds.has(task.id);
-                  const isSaved = Boolean(savedByTaskId[task.id]);
+                <nav aria-label="Assessment task navigation" className="mt-3 space-y-2">
+                  {tasks.map((task, idx) => {
+                    const isSelected = idx === activeTaskIndex;
+                    const isDirty = !isReadOnly && dirtyTaskIds.has(task.id);
+                    const isSaved = Boolean(savedByTaskId[task.id]);
 
-                  return (
-                    <button
-                      key={task.id}
-                      type="button"
-                      aria-current={isSelected ? 'step' : undefined}
-                      onClick={() => {
-                        setActiveTaskIndex(idx);
-                        setSaveMessage(null);
-                        setSaveError(null);
-                      }}
-                      className={`w-full rounded-[var(--radius-control)] border p-3 text-left transition-colors ${
-                        isSelected
-                          ? 'border-accent-primary bg-accent-tint text-ink-primary'
-                          : 'border-line-subtle bg-subtle/60 text-ink-secondary hover:border-line-strong hover:bg-elevated hover:text-ink-primary'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-accent-primary">
-                          Task {task.order}
-                        </span>
-                        <span
-                          className={`font-mono text-[11px] tabular-nums ${
-                            isSubmitted
-                              ? isSaved
-                                ? 'text-accent-primary'
-                                : 'text-ink-muted'
-                              : isDirty
-                                ? 'font-semibold text-status-self-reported-fg'
-                                : isSaved
-                                  ? 'font-medium text-status-verified-fg'
+                    return (
+                      <button
+                        key={task.id}
+                        type="button"
+                        aria-current={isSelected ? 'step' : undefined}
+                        onClick={() => {
+                          setActiveTaskIndex(idx);
+                          setSaveMessage(null);
+                          setSaveError(null);
+                        }}
+                        className={`w-full rounded-[var(--radius-control)] border p-3 text-left transition-colors ${
+                          isSelected
+                            ? 'border-accent-primary bg-accent-tint text-ink-primary'
+                            : 'border-line-subtle bg-subtle/60 text-ink-secondary hover:border-line-strong hover:bg-elevated hover:text-ink-primary'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-accent-primary">
+                            Task {task.order}
+                          </span>
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              isSubmitted
+                                ? isSaved
+                                  ? 'text-accent-primary'
                                   : 'text-ink-muted'
-                          }`}
-                        >
-                          {isSubmitted
-                            ? isSaved
-                              ? 'Submitted'
-                              : 'Not answered'
-                            : isDirty
-                              ? 'Unsaved'
-                              : isSaved
-                                ? 'Saved'
-                                : `${task.points} pts`}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-sm font-medium text-ink-primary">{task.title}</p>
-                    </button>
-                  );
-                })}
-              </nav>
-            </Card>
+                                : isDirty
+                                  ? 'font-semibold text-status-self-reported-fg'
+                                  : isSaved
+                                    ? 'font-medium text-status-verified-fg'
+                                    : 'text-ink-muted'
+                            }`}
+                          >
+                            {isSubmitted
+                              ? isSaved
+                                ? 'Submitted'
+                                : 'Not answered'
+                              : isDirty
+                                ? 'Unsaved'
+                                : isSaved
+                                  ? 'Saved'
+                                  : `${task.points} pts`}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-medium text-ink-primary">{task.title}</p>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </Card>
+            )}
+
+            <IntegrityMonitorPanel
+              monitoringActive={monitoringActive}
+              cameraPolicy={resolvedCameraPolicy}
+              screenMonitor={screenMonitor}
+              cameraStatus={cameraMonitor.status}
+              cameraFaceCondition={cameraMonitor.faceCondition}
+              cameraStatusDetail={cameraMonitor.statusDetail}
+              cameraVideoRef={cameraMonitor.videoRef}
+              onStartCamera={cameraMonitor.startCameraMonitoring}
+              onStopCamera={cameraMonitor.stopCameraMonitoring}
+            />
           </aside>
 
           <section className="lg:col-span-8">
-            {activeTask ? (
+            {isCameraGateBlocking ? (
+              <Card className="p-6 sm:p-7" aria-label="Camera monitoring required gate">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
+                  <div>
+                    <p className="font-mono text-xs font-semibold tracking-wider text-accent-primary uppercase">
+                      Pre-Access Check
+                    </p>
+                    <h2 className="mt-1 text-xl font-semibold text-ink-primary">
+                      Camera Monitoring Required to Continue
+                    </h2>
+                  </div>
+                  <Badge
+                    variant={
+                      cameraMonitor.status === 'requesting'
+                        ? 'accent'
+                        : cameraMonitor.status === 'denied'
+                          ? 'self-reported'
+                          : cameraMonitor.status === 'unavailable' ||
+                              cameraMonitor.status === 'disconnected'
+                            ? 'danger'
+                            : 'self-reported'
+                    }
+                  >
+                    {cameraMonitor.status === 'requesting'
+                      ? 'Requesting Permission'
+                      : cameraMonitor.status === 'denied'
+                        ? 'Permission Denied'
+                        : cameraMonitor.status === 'unavailable'
+                          ? 'Unavailable'
+                          : cameraMonitor.status === 'disconnected'
+                            ? 'Disconnected'
+                            : 'Camera Required'}
+                  </Badge>
+                </div>
+
+                <p className="mt-4 max-w-prose text-sm leading-relaxed text-ink-secondary">
+                  This assessment enforces required browser-side camera face detection. Enable camera
+                  monitoring before viewing or answering tasks. Frames are processed locally to
+                  detect zero, one, or multiple faces, and no images, video, or biometric identity
+                  data are uploaded or stored.
+                </p>
+
+                {cameraMonitor.statusDetail && (
+                  <p
+                    role={
+                      cameraMonitor.status === 'denied' ||
+                      cameraMonitor.status === 'unavailable' ||
+                      cameraMonitor.status === 'disconnected'
+                        ? 'status'
+                        : undefined
+                    }
+                    className="mt-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle px-3.5 py-2.5 text-xs leading-relaxed text-ink-primary"
+                  >
+                    {cameraMonitor.statusDetail}
+                  </p>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={cameraMonitor.status === 'requesting'}
+                    onClick={() => void cameraMonitor.startCameraMonitoring()}
+                  >
+                    {cameraMonitor.status === 'requesting'
+                      ? 'Requesting Camera...'
+                      : cameraMonitor.status === 'denied' ||
+                          cameraMonitor.status === 'unavailable' ||
+                          cameraMonitor.status === 'disconnected'
+                        ? 'Retry Camera Permission'
+                        : 'Enable Camera Monitoring'}
+                  </Button>
+                  <Link
+                    to={assessmentId ? `/assessments/${assessmentId}` : '/assessments'}
+                    className={buttonClassNames({ variant: 'secondary' })}
+                  >
+                    Back to Assessment Details
+                  </Link>
+                </div>
+              </Card>
+            ) : activeTask ? (
               <Card className="p-5 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
                   <div className="flex flex-wrap items-center gap-2">

@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import { getSkillsSummary, getTaskCriteria, paginate, serializeCriterion } from './assessments.ts';
+import { buildAttemptIntegrityMetadataSummary } from './integrityReview.ts';
 import {
   calculatePercentage,
   hasMetPassingThreshold,
@@ -32,6 +33,7 @@ function cloneEvaluation(evaluation: SubmissionEvaluationRecord): SubmissionEval
 function serializeAdminSubmissionSummary(submission: SubmissionRecord) {
   const candidate = store.users.get(submission.candidate_id);
   const assessment = store.assessments.get(submission.assessment_id);
+  const attempt = store.attempts.get(submission.attempt_id);
   const candidateName = candidate
     ? `${candidate.first_name} ${candidate.last_name}`.trim() || candidate.email
     : 'Unknown Candidate';
@@ -67,6 +69,7 @@ function serializeAdminSubmissionSummary(submission: SubmissionRecord) {
     passed: submission.passed,
     reviewer_id: submission.reviewer_id,
     reviewed_at: submission.reviewed_at,
+    ...buildAttemptIntegrityMetadataSummary(submission.attempt_id, attempt),
   };
 }
 

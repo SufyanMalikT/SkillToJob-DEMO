@@ -34,6 +34,7 @@ import type {
   AdminTask,
   AssessmentDifficulty,
   AssessmentStatus,
+  CameraPolicy,
   TaskOption,
   TaskType,
 } from '../types';
@@ -47,6 +48,7 @@ const emptyAssessmentForm: AdminAssessmentPayload = {
   duration_minutes: 30,
   max_attempts: 3,
   passing_score: 70,
+  camera_policy: 'OPTIONAL',
 };
 
 export function AdminAssessmentsPage() {
@@ -144,6 +146,7 @@ export function AdminAssessmentsPage() {
         duration_minutes: detail.duration_minutes,
         max_attempts: detail.max_attempts,
         passing_score: detail.passing_score,
+        camera_policy: detail.camera_policy ?? 'OPTIONAL',
       });
       setTaskOrder(detail.tasks.length + 1);
     } catch (err) {
@@ -658,8 +661,11 @@ export function AdminAssessmentsPage() {
                         </span>
                       </div>
                       <p className="mt-2 text-sm font-semibold text-ink-primary">{item.title}</p>
-                      <div className="mt-1.5 flex items-center gap-2">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <DifficultyBadge difficulty={item.difficulty} />
+                        {item.camera_policy === 'REQUIRED' && (
+                          <Badge variant="self-reported">Camera Required</Badge>
+                        )}
                         <span className="font-mono text-[11px] text-ink-muted">
                           {item.duration_minutes}m
                         </span>
@@ -903,6 +909,30 @@ export function AdminAssessmentsPage() {
                       className={`mt-1.5 ${inputClassName}`}
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label htmlFor="admin-assessment-camera-policy" className={labelClassName}>
+                    Camera Monitoring Policy
+                  </label>
+                  <select
+                    id="admin-assessment-camera-policy"
+                    value={formState.camera_policy ?? 'OPTIONAL'}
+                    onChange={(event) =>
+                      setFormState((prev) => ({
+                        ...prev,
+                        camera_policy: event.target.value as CameraPolicy,
+                      }))
+                    }
+                    className={`mt-1.5 ${selectClassName}`}
+                  >
+                    <option value="OPTIONAL">Optional — Candidate chooses whether to enable camera</option>
+                    <option value="REQUIRED">Required — Candidate must enable camera before starting</option>
+                  </select>
+                  <p className="mt-1.5 text-xs text-ink-muted">
+                    Browser-side camera face detection only counts faces locally and never uploads
+                    images, video, or biometric identity data.
+                  </p>
                 </div>
 
                 <div>

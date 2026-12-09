@@ -14,7 +14,9 @@ import type {
   CandidateAssessmentSummary,
   CandidateTask,
   EvaluationCriterion,
+  IntegrityEventResponse,
   PaginatedResponse,
+  RecordIntegrityEventPayload,
   SaveAttemptResponsePayload,
 } from './types';
 
@@ -54,9 +56,15 @@ export function getCandidateAssessment(id: string): Promise<CandidateAssessmentD
   });
 }
 
-export function startAssessmentAttempt(assessmentId: string): Promise<AssessmentAttempt> {
+export function startAssessmentAttempt(
+  assessmentId: string,
+  options?: { camera_ready?: boolean },
+): Promise<AssessmentAttempt> {
   return authenticatedRequest<AssessmentAttempt>(`/v1/assessments/${assessmentId}/start/`, {
     method: 'POST',
+    ...(options?.camera_ready !== undefined
+      ? { body: JSON.stringify({ camera_ready: options.camera_ready }) }
+      : {}),
   });
 }
 
@@ -93,6 +101,19 @@ export function submitAssessmentAttempt(attemptId: string): Promise<AssessmentSu
   return authenticatedRequest<AssessmentSubmission>(`/v1/attempts/${attemptId}/submit/`, {
     method: 'POST',
   });
+}
+
+export function recordAttemptIntegrityEvent(
+  attemptId: string,
+  payload: RecordIntegrityEventPayload,
+): Promise<IntegrityEventResponse> {
+  return authenticatedRequest<IntegrityEventResponse>(
+    `/v1/attempts/${attemptId}/integrity-events/`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function listAdminAssessments(

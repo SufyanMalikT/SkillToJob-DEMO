@@ -1,13 +1,16 @@
 import { authenticatedRequest } from '../auth/authApi';
 import type {
   AdminAttemptDetailResponse,
+  AdminAttemptIntegrityDetailResponse,
   AdminAttemptsListResponse,
   AdminEmployerShortlistResponse,
+  AdminIntegrityReviewListResponse,
   AdminOverviewResponse,
   AdminUserDetail,
   AdminUserListResponse,
   ListAdminAttemptsParams,
   ListAdminEmployerShortlistParams,
+  ListAdminIntegrityReviewsParams,
   ListAdminUsersParams,
 } from './types';
 
@@ -122,4 +125,55 @@ export async function getAdminAttempt(attemptId: string): Promise<AdminAttemptDe
     },
   );
 }
+
+export async function listAdminIntegrityReviews(
+  params: ListAdminIntegrityReviewsParams = {},
+): Promise<AdminIntegrityReviewListResponse> {
+  const query = new URLSearchParams();
+  if (params.status) {
+    query.set('status', params.status);
+  }
+  if (params.assessment_id?.trim()) {
+    query.set('assessment_id', params.assessment_id.trim());
+  }
+  if (params.camera_policy) {
+    query.set('camera_policy', params.camera_policy);
+  }
+  if (params.signal_category) {
+    query.set('signal_category', params.signal_category);
+  }
+  if (params.event_type) {
+    query.set('event_type', params.event_type);
+  }
+  if (params.search?.trim()) {
+    query.set('search', params.search.trim());
+  }
+  if (params.page && params.page > 0) {
+    query.set('page', String(params.page));
+  }
+  if (params.page_size && params.page_size > 0) {
+    query.set('page_size', String(params.page_size));
+  }
+
+  const queryString = query.toString();
+  const path = queryString
+    ? `/v1/admin/integrity-reviews/?${queryString}`
+    : '/v1/admin/integrity-reviews/';
+
+  return authenticatedRequest<AdminIntegrityReviewListResponse>(path, {
+    method: 'GET',
+  });
+}
+
+export async function getAdminAttemptIntegrity(
+  attemptId: string,
+): Promise<AdminAttemptIntegrityDetailResponse> {
+  return authenticatedRequest<AdminAttemptIntegrityDetailResponse>(
+    `/v1/admin/attempts/${encodeURIComponent(attemptId)}/integrity/`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
 

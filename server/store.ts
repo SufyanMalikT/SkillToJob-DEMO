@@ -8,6 +8,7 @@ export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERNSHI
 export type SkillProficiency = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
 export type AssessmentDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
 export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type CameraPolicy = 'OPTIONAL' | 'REQUIRED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
 export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
@@ -18,6 +19,85 @@ export type ResultDisclosureStatus =
   | 'DISCLOSED';
 export type TokenType = 'access' | 'refresh';
 export type RevocationReason = 'ROTATED' | 'LOGOUT' | 'FAMILY_REVOKED';
+export type IntegrityEventCategory = 'BROWSER' | 'CAMERA';
+export type IntegrityEventType =
+  | 'TAB_HIDDEN'
+  | 'TAB_VISIBLE'
+  | 'WINDOW_BLUR'
+  | 'WINDOW_FOCUS'
+  | 'FACE_NOT_DETECTED'
+  | 'MULTIPLE_FACES_DETECTED'
+  | 'FACE_DETECTED'
+  | 'CAMERA_PERMISSION_DENIED'
+  | 'CAMERA_DISCONNECTED';
+
+export interface IntegrityEventMetadata {
+  duration_ms?: number;
+  confidence?: number;
+  face_count?: number;
+  reason?: string;
+  detector_backend?: 'mediapipe' | 'native' | 'unavailable';
+}
+
+export interface AttemptIntegrityEventRecord {
+  id: string;
+  attempt_id: string;
+  assessment_id: string;
+  candidate_id: string;
+  category: IntegrityEventCategory;
+  event_type: IntegrityEventType;
+  recorded_at: string;
+  metadata: IntegrityEventMetadata;
+  trust_level: 'CLIENT_OBSERVATION';
+}
+
+export type IntegrityReviewStatus =
+  | 'PENDING'
+  | 'UNDER_REVIEW'
+  | 'CLEARED'
+  | 'WARNING_ISSUED'
+  | 'VIOLATION_CONFIRMED';
+
+export interface IntegrityReviewSummary {
+  total_events: number;
+  browser_events: number;
+  camera_events: number;
+  event_counts_by_type: Record<IntegrityEventType, number>;
+  first_camera_interrupted_at: string | null;
+  latest_event_at: string | null;
+  trigger_reason: string | null;
+}
+
+export interface IntegrityReviewRecord {
+  id: string;
+  attempt_id: string;
+  assessment_id: string;
+  candidate_id: string;
+  camera_policy: CameraPolicy;
+  status: IntegrityReviewStatus;
+  created_at: string;
+  updated_at: string;
+  latest_decision_at: string | null;
+  reviewer_id: string | null;
+  summary: IntegrityReviewSummary;
+}
+
+export type IntegrityReviewAuditAction =
+  | 'REVIEW_CREATED'
+  | 'STATUS_CHANGED'
+  | 'DECISION_RECORDED';
+
+export interface IntegrityReviewAuditRecord {
+  id: string;
+  review_id: string;
+  attempt_id: string;
+  admin_id: string | null;
+  action: IntegrityReviewAuditAction;
+  previous_status: IntegrityReviewStatus | null;
+  new_status: IntegrityReviewStatus;
+  explanation: string;
+  created_at: string;
+}
 
 export interface RevokedTokenEntry {
   jti: string;
@@ -268,12 +348,17 @@ export interface AssessmentRecord {
   duration_minutes: number;
   max_attempts: number;
   passing_score: number;
+  camera_policy?: CameraPolicy;
   status: AssessmentStatus;
   created_by: string | null;
   published_at: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export function resolveCameraPolicy(policy: unknown): CameraPolicy {
+  return policy === 'REQUIRED' ? 'REQUIRED' : 'OPTIONAL';
 }
 
 export interface AssessmentTaskRecord {
@@ -306,6 +391,9 @@ export interface AssessmentAttemptRecord {
   candidateId: string;
   attempt_number: number;
   status: AttemptStatus;
+  camera_policy?: CameraPolicy;
+  integrity_review_required?: boolean;
+  camera_interrupted_at?: string | null;
   started_at: string;
   expires_at: string;
   created_at: string;
@@ -343,6 +431,10 @@ export const store = {
   criteria: new Map<string, EvaluationCriterionRecord>(),
   attempts: new Map<string, AssessmentAttemptRecord>(),
   attemptResponses: new Map<string, AttemptResponseRecord>(),
+  integrityEvents: new Map<string, AttemptIntegrityEventRecord>(),
+  integrityEventsByAttemptId: new Map<string, string[]>(),
+  integrityReviews: new Map<string, IntegrityReviewRecord>(),
+  integrityReviewAuditLogs: new Map<string, IntegrityReviewAuditRecord>(),
   submissions: new Map<string, SubmissionRecord>(),
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
   skillEvidence: new Map<string, SkillEvidenceRecord>(),
@@ -353,6 +445,184 @@ export const store = {
 
 export function nowIso(): string {
   return new Date().toISOString();
+}
+
+export function createEmptyIntegrityEventCountsByType(): Record<IntegrityEventType, number> {
+  return {
+    TAB_HIDDEN: 0,
+    TAB_VISIBLE: 0,
+    WINDOW_BLUR: 0,
+    WINDOW_FOCUS: 0,
+    FACE_NOT_DETECTED: 0,
+    MULTIPLE_FACES_DETECTED: 0,
+    FACE_DETECTED: 0,
+    CAMERA_PERMISSION_DENIED: 0,
+    CAMERA_DISCONNECTED: 0,
+  };
+}
+
+export function summarizeAttemptIntegrityEvents(
+  events: AttemptIntegrityEventRecord[],
+  firstCameraInterruptedAt: string | null = null,
+  triggerReason: string | null = null,
+): IntegrityReviewSummary {
+  const byType = createEmptyIntegrityEventCountsByType();
+  let browserEvents = 0;
+  let cameraEvents = 0;
+  let latestEventAt: string | null = null;
+
+  for (const ev of events) {
+    if (ev.category === 'BROWSER') {
+      browserEvents += 1;
+    } else if (ev.category === 'CAMERA') {
+      cameraEvents += 1;
+    }
+    byType[ev.event_type] = (byType[ev.event_type] ?? 0) + 1;
+    if (!latestEventAt || ev.recorded_at > latestEventAt) {
+      latestEventAt = ev.recorded_at;
+    }
+  }
+
+  return {
+    total_events: events.length,
+    browser_events: browserEvents,
+    camera_events: cameraEvents,
+    event_counts_by_type: byType,
+    first_camera_interrupted_at: firstCameraInterruptedAt,
+    latest_event_at: latestEventAt,
+    trigger_reason: triggerReason,
+  };
+}
+
+export function recordIntegrityEvent(event: AttemptIntegrityEventRecord): void {
+  store.integrityEvents.set(event.id, event);
+  const existingIds = store.integrityEventsByAttemptId.get(event.attempt_id);
+  if (!existingIds) {
+    store.integrityEventsByAttemptId.set(event.attempt_id, [event.id]);
+    return;
+  }
+  if (!existingIds.includes(event.id)) {
+    existingIds.push(event.id);
+  }
+}
+
+export function getIntegrityEventsForAttempt(attemptId: string): AttemptIntegrityEventRecord[] {
+  const eventIds = store.integrityEventsByAttemptId.get(attemptId);
+  if (!eventIds || eventIds.length === 0) {
+    return [];
+  }
+
+  const events: AttemptIntegrityEventRecord[] = [];
+  for (const eventId of eventIds) {
+    const record = store.integrityEvents.get(eventId);
+    if (record && record.attempt_id === attemptId) {
+      events.push(record);
+    }
+  }
+
+  events.sort((a, b) => {
+    const timeA = Date.parse(a.recorded_at);
+    const timeB = Date.parse(b.recorded_at);
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return a.recorded_at.localeCompare(b.recorded_at) || a.id.localeCompare(b.id);
+  });
+
+  return events;
+}
+
+export function findIntegrityReviewByAttemptId(
+  attemptId: string,
+): IntegrityReviewRecord | undefined {
+  for (const review of store.integrityReviews.values()) {
+    if (review.attempt_id === attemptId) {
+      return review;
+    }
+  }
+  return undefined;
+}
+
+export function getIntegrityReviewAuditLogsForAttempt(
+  attemptId: string,
+): IntegrityReviewAuditRecord[] {
+  const logs: IntegrityReviewAuditRecord[] = [];
+  for (const entry of store.integrityReviewAuditLogs.values()) {
+    if (entry.attempt_id === attemptId) {
+      logs.push({ ...entry });
+    }
+  }
+  logs.sort((a, b) => {
+    const timeA = Date.parse(a.created_at);
+    const timeB = Date.parse(b.created_at);
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+  });
+  return logs;
+}
+
+export function ensureIntegrityReviewForAttempt(
+  attempt: AssessmentAttemptRecord,
+  options?: { triggerReason?: string; recordedAt?: string },
+): IntegrityReviewRecord | null {
+  const existing = findIntegrityReviewByAttemptId(attempt.id);
+  const events = getIntegrityEventsForAttempt(attempt.id);
+  const assessment = store.assessments.get(attempt.assessmentId);
+  const cameraPolicy = resolveCameraPolicy(attempt.camera_policy ?? assessment?.camera_policy);
+  const timestamp = options?.recordedAt ?? nowIso();
+
+  if (existing) {
+    existing.camera_policy = cameraPolicy;
+    existing.updated_at = timestamp;
+    existing.summary = summarizeAttemptIntegrityEvents(
+      events,
+      attempt.camera_interrupted_at ?? existing.summary.first_camera_interrupted_at ?? null,
+      existing.summary.trigger_reason ?? options?.triggerReason ?? null,
+    );
+    return existing;
+  }
+
+  if (!attempt.integrity_review_required) {
+    return null;
+  }
+
+  const triggerReason =
+    options?.triggerReason ?? 'Flagged for integrity review based on attempt monitoring policy.';
+  const review: IntegrityReviewRecord = {
+    id: randomUUID(),
+    attempt_id: attempt.id,
+    assessment_id: attempt.assessmentId,
+    candidate_id: attempt.candidateId,
+    camera_policy: cameraPolicy,
+    status: 'PENDING',
+    created_at: timestamp,
+    updated_at: timestamp,
+    latest_decision_at: null,
+    reviewer_id: null,
+    summary: summarizeAttemptIntegrityEvents(
+      events,
+      attempt.camera_interrupted_at ?? null,
+      triggerReason,
+    ),
+  };
+  store.integrityReviews.set(review.id, review);
+
+  const auditEntry: IntegrityReviewAuditRecord = {
+    id: randomUUID(),
+    review_id: review.id,
+    attempt_id: attempt.id,
+    admin_id: null,
+    action: 'REVIEW_CREATED',
+    previous_status: null,
+    new_status: 'PENDING',
+    explanation: triggerReason,
+    created_at: timestamp,
+  };
+  store.integrityReviewAuditLogs.set(auditEntry.id, auditEntry);
+
+  return review;
 }
 
 export function calculatePercentage(score: number, totalMaxPoints: number): number | null {
@@ -911,6 +1181,10 @@ export function clearStore(): void {
   store.criteria.clear();
   store.attempts.clear();
   store.attemptResponses.clear();
+  store.integrityEvents.clear();
+  store.integrityEventsByAttemptId.clear();
+  store.integrityReviews.clear();
+  store.integrityReviewAuditLogs.clear();
   store.submissions.clear();
   store.evaluations.clear();
   store.skillEvidence.clear();
@@ -1053,6 +1327,7 @@ export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {
     duration_minutes: 45,
     max_attempts: 3,
     passing_score: 70,
+    camera_policy: 'OPTIONAL',
     status: 'PUBLISHED',
     created_by: adminId,
     published_at: ts,
@@ -1181,6 +1456,7 @@ export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {
     duration_minutes: 30,
     max_attempts: 3,
     passing_score: 75,
+    camera_policy: 'OPTIONAL',
     status: 'PUBLISHED',
     created_by: adminId,
     published_at: ts,
@@ -1228,6 +1504,7 @@ export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {
     duration_minutes: 60,
     max_attempts: 2,
     passing_score: 80,
+    camera_policy: 'OPTIONAL',
     status: 'DRAFT',
     created_by: adminId,
     published_at: null,

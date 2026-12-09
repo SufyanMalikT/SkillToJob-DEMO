@@ -288,6 +288,9 @@ export function AssessmentDiscoveryPage() {
                           </Link>
                         </h2>
                         <DifficultyBadge difficulty={assessment.difficulty} />
+                        {assessment.camera_policy === 'REQUIRED' && (
+                          <Badge variant="self-reported">Camera Required</Badge>
+                        )}
                         {hasActiveAttempt ? (
                           <Badge variant="evidence">Attempt in progress</Badge>
                         ) : isLimitReached ? (

@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
+import { buildAttemptIntegrityMetadataSummary } from './integrityReview.ts';
 import {
   nowIso,
   store,
@@ -1175,6 +1176,7 @@ adminRouter.get('/attempts/', (req: AuthenticatedRequest, res: Response) => {
         difficulty: assessment?.difficulty ?? 'BEGINNER',
       },
       submission: submissionSummary,
+      ...buildAttemptIntegrityMetadataSummary(attempt.id, attempt),
     };
   });
 
@@ -1307,6 +1309,7 @@ adminRouter.get('/attempts/:id/', (req: AuthenticatedRequest, res: Response) => 
       total_tasks_count: totalTasksCount,
     },
     submission: submissionSummary,
+    ...buildAttemptIntegrityMetadataSummary(attempt.id, attempt),
   });
 });
 

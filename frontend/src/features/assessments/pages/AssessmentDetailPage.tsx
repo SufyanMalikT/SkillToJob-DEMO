@@ -9,7 +9,8 @@ import { ErrorAlert } from '../../../components/ui/StateFeedback';
 import { AuthApiError } from '../../auth/authApi';
 import { getCandidateAssessment, startAssessmentAttempt } from '../assessmentsApi';
 import { DifficultyBadge } from '../components/AssessmentBadges';
-import type { CandidateAssessmentDetail } from '../types';
+import { useCameraIntegrityMonitor } from '../hooks/useCameraIntegrityMonitor';
+import type { CameraPolicy, CandidateAssessmentDetail } from '../types';
 
 export function AssessmentDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -61,15 +62,43 @@ export function AssessmentDetailPage() {
     };
   }, [id]);
 
+  const cameraPolicy: CameraPolicy = assessment?.camera_policy ?? 'OPTIONAL';
+  const requiresCamera = cameraPolicy === 'REQUIRED';
+  const attemptsRemaining = assessment
+    ? Math.max(0, assessment.max_attempts - assessment.attempts_used)
+    : 0;
+  const hasActiveAttempt = Boolean(assessment?.active_attempt_id);
+  const canStartNew = Boolean(assessment) && !hasActiveAttempt && attemptsRemaining > 0;
+
+  const {
+    status: cameraStatus,
+    statusDetail: cameraStatusDetail,
+    videoRef: cameraVideoRef,
+    startCameraMonitoring,
+    stopCameraMonitoring,
+  } = useCameraIntegrityMonitor({
+    attemptId: null,
+    active: Boolean(assessment && requiresCamera && (canStartNew || hasActiveAttempt)),
+    preflightOnly: true,
+  });
+
+  const cameraGateSatisfied = !requiresCamera || cameraStatus === 'active';
+
   const handleStartAttempt = async () => {
-    if (!assessment) {
+    if (!assessment || !cameraGateSatisfied) {
       return;
     }
     setStarting(true);
     setActionError(null);
     try {
-      const attempt = await startAssessmentAttempt(assessment.id);
-      navigate(`/assessments/${assessment.id}/attempt/${attempt.id}`);
+      const attempt = await startAssessmentAttempt(
+        assessment.id,
+        requiresCamera ? { camera_ready: true } : undefined,
+      );
+      stopCameraMonitoring();
+      navigate(`/assessments/${assessment.id}/attempt/${attempt.id}`, {
+        state: requiresCamera ? { cameraPreflightPassed: true } : undefined,
+      });
     } catch (err) {
       if (err instanceof AuthApiError) {
         setActionError(err.message);
@@ -110,9 +139,27 @@ export function AssessmentDetailPage() {
     );
   }
 
-  const attemptsRemaining = Math.max(0, assessment.max_attempts - assessment.attempts_used);
-  const hasActiveAttempt = Boolean(assessment.active_attempt_id);
-  const canStartNew = !hasActiveAttempt && attemptsRemaining > 0;
+  const preflightBadge =
+    cameraStatus === 'active'
+      ? { label: 'Camera Ready', variant: 'verified' as const }
+      : cameraStatus === 'requesting'
+        ? { label: 'Requesting Permission', variant: 'accent' as const }
+        : cameraStatus === 'denied'
+          ? { label: 'Permission Denied', variant: 'self-reported' as const }
+          : cameraStatus === 'unavailable'
+            ? { label: 'Unavailable', variant: 'danger' as const }
+            : cameraStatus === 'disconnected'
+              ? { label: 'Disconnected', variant: 'danger' as const }
+              : { label: 'Required', variant: 'self-reported' as const };
+
+  const cameraActionLabel =
+    cameraStatus === 'requesting'
+      ? 'Requesting Camera...'
+      : cameraStatus === 'denied' ||
+          cameraStatus === 'unavailable' ||
+          cameraStatus === 'disconnected'
+        ? 'Retry Camera Permission'
+        : 'Enable Camera Monitoring';
 
   return (
     <div className="space-y-6">
@@ -141,6 +188,7 @@ export function AssessmentDetailPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <DifficultyBadge difficulty={assessment.difficulty} />
+            {requiresCamera && <Badge variant="self-reported">Camera Required</Badge>}
             {hasActiveAttempt ? (
               <Badge variant="evidence">Attempt in progress</Badge>
             ) : attemptsRemaining > 0 ? (
@@ -189,14 +237,91 @@ export function AssessmentDetailPage() {
           </div>
         </dl>
 
+        {requiresCamera && (canStartNew || hasActiveAttempt) && (
+          <section
+            aria-label="Required camera monitoring check"
+            className="mt-6 rounded-[var(--radius-control)] border border-line-strong bg-subtle p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-ink-primary">
+                Camera Monitoring Required Before Starting
+              </h2>
+              <Badge variant={preflightBadge.variant}>{preflightBadge.label}</Badge>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+              This assessment requires active browser-side camera face detection before you can{' '}
+              {hasActiveAttempt ? 'resume' : 'start'} the timed attempt. Frames stay in your browser
+              to check only whether zero, one, or multiple faces are visible—no images, video, or
+              biometric identity data are uploaded or stored.
+            </p>
+
+            <video
+              ref={cameraVideoRef}
+              muted
+              playsInline
+              aria-label="Pre-attempt local camera check preview"
+              className={
+                cameraStatus === 'active'
+                  ? 'mt-3 h-28 w-48 rounded-[var(--radius-control)] border border-line-subtle bg-canvas object-cover'
+                  : 'hidden'
+              }
+            />
+
+            {cameraStatusDetail && (
+              <p
+                role={
+                  cameraStatus === 'denied' ||
+                  cameraStatus === 'unavailable' ||
+                  cameraStatus === 'disconnected'
+                    ? 'status'
+                    : undefined
+                }
+                className="mt-2.5 text-xs leading-relaxed text-ink-primary"
+              >
+                {cameraStatusDetail}
+              </p>
+            )}
+
+            {cameraStatus === 'off' && (
+              <p className="mt-2.5 text-xs leading-relaxed text-ink-secondary">
+                Enable camera monitoring to verify browser permission and local face detection
+                before your attempt timer begins.
+              </p>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {cameraStatus === 'active' ? (
+                <p className="text-xs font-medium text-status-verified-fg">
+                  Camera check passed. You can now{' '}
+                  {hasActiveAttempt ? 'resume your attempt' : 'start this assessment'}.
+                </p>
+              ) : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={cameraStatus === 'requesting'}
+                  onClick={() => void startCameraMonitoring()}
+                >
+                  {cameraActionLabel}
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
+
         {actionError && <ErrorAlert message={actionError} className="mt-5" />}
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-line-subtle pt-5">
           <p className="text-sm text-ink-secondary">
             {hasActiveAttempt
-              ? 'You currently have an active attempt in progress. Resume before the timer expires.'
+              ? requiresCamera && !cameraGateSatisfied
+                ? 'Enable camera monitoring above before resuming your active attempt.'
+                : 'You currently have an active attempt in progress. Resume before the timer expires.'
               : attemptsRemaining > 0
-                ? `${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining. Timer begins immediately when you start.`
+                ? requiresCamera && !cameraGateSatisfied
+                  ? `${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining. Enable camera monitoring above to unlock Start Assessment.`
+                  : `${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining. Timer begins immediately when you start.`
                 : 'You have reached the maximum attempt limit for this assessment.'}
           </p>
 
@@ -213,16 +338,20 @@ export function AssessmentDetailPage() {
             {hasActiveAttempt ? (
               <Button
                 variant="primary"
-                onClick={() =>
-                  navigate(`/assessments/${assessment.id}/attempt/${assessment.active_attempt_id}`)
-                }
+                disabled={!cameraGateSatisfied}
+                onClick={() => {
+                  stopCameraMonitoring();
+                  navigate(`/assessments/${assessment.id}/attempt/${assessment.active_attempt_id}`, {
+                    state: requiresCamera ? { cameraPreflightPassed: true } : undefined,
+                  });
+                }}
               >
                 Resume Active Attempt
               </Button>
             ) : (
               <Button
                 variant="primary"
-                disabled={!canStartNew || starting}
+                disabled={!canStartNew || starting || !cameraGateSatisfied}
                 onClick={() => void handleStartAttempt()}
               >
                 {starting ? 'Starting Attempt...' : 'Start Assessment'}
@@ -256,6 +385,16 @@ export function AssessmentDetailPage() {
             <li>Multiple-choice tasks are auto-scored upon final submission.</li>
             <li>Practical and short-answer tasks undergo structured rubric review.</li>
           </ul>
+          <div className="mt-4 border-t border-line-subtle pt-4">
+            <h3 className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+              Integrity Monitoring Notice
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+              {requiresCamera
+                ? 'During an active timed attempt, tab visibility and window focus changes are observed, and browser-side camera face detection is required before starting or resuming. Frames are processed locally to detect zero, one, or multiple faces, and no images, video, or biometric identity data are uploaded or stored. If permission is denied, the attempt cannot start, and permission denial is never treated as misconduct.'
+                : 'During an active timed attempt, tab visibility and window focus changes are observed. Optional camera-based face detection may be enabled with explicit browser permission; frames are processed locally to detect zero, one, or multiple faces, and no images, video, or biometric identity data are uploaded or stored.'}
+            </p>
+          </div>
         </Card>
       </div>
     </div>

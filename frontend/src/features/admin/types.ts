@@ -278,3 +278,222 @@ export interface AdminAttemptDetailResponse {
   submission: AdminAttemptDetailSubmission | null;
 }
 
+export type IntegrityReviewStatus =
+  | 'PENDING'
+  | 'UNDER_REVIEW'
+  | 'CLEARED'
+  | 'WARNING_ISSUED'
+  | 'VIOLATION_CONFIRMED';
+
+export type IntegrityCameraPolicy = 'OPTIONAL' | 'REQUIRED';
+
+export type IntegritySignalCategory = 'BROWSER' | 'CAMERA';
+
+export type IntegritySignalEventType =
+  | 'TAB_HIDDEN'
+  | 'TAB_VISIBLE'
+  | 'WINDOW_BLUR'
+  | 'WINDOW_FOCUS'
+  | 'FACE_NOT_DETECTED'
+  | 'MULTIPLE_FACES_DETECTED'
+  | 'FACE_DETECTED'
+  | 'CAMERA_PERMISSION_DENIED'
+  | 'CAMERA_DISCONNECTED';
+
+export interface AdminIntegrityReviewQueueItem {
+  id: string;
+  attempt_id: string;
+  attempt_number: number | null;
+  attempt_status: AttemptMonitoringStatus | null;
+  assessment: {
+    id: string;
+    title: string;
+    difficulty: string;
+    camera_policy: IntegrityCameraPolicy;
+  };
+  candidate: {
+    id: string;
+    first_name: string;
+    last_name: string;
+    full_name: string;
+    email: string;
+  };
+  submission_id: string | null;
+  submission_status: string | null;
+  camera_policy: IntegrityCameraPolicy;
+  review_status: IntegrityReviewStatus;
+  integrity_review_required: boolean;
+  event_counts: {
+    total: number;
+    by_category: {
+      BROWSER: number;
+      CAMERA: number;
+    };
+    by_type: Record<IntegritySignalEventType, number>;
+  };
+  first_camera_interrupted_at: string | null;
+  latest_decision_at: string | null;
+  reviewer_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminIntegrityReviewSummaryCounts {
+  total: number;
+  pending: number;
+  under_review: number;
+  cleared: number;
+  warning_issued: number;
+  violation_confirmed: number;
+  by_status: Record<IntegrityReviewStatus, number>;
+}
+
+export interface AdminIntegrityReviewListResponse {
+  count: number;
+  current_page_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  next: string | null;
+  previous: string | null;
+  summary: AdminIntegrityReviewSummaryCounts;
+  results: AdminIntegrityReviewQueueItem[];
+}
+
+export interface ListAdminIntegrityReviewsParams {
+  status?: IntegrityReviewStatus | '';
+  assessment_id?: string;
+  camera_policy?: IntegrityCameraPolicy | '';
+  signal_category?: IntegritySignalCategory | '';
+  event_type?: IntegritySignalEventType | '';
+  search?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export type IntegrityLifecycleEventType =
+  | 'ATTEMPT_STARTED'
+  | 'SUBMISSION_RECORDED'
+  | 'SUBMISSION_EVALUATED'
+  | 'ATTEMPT_EXPIRED';
+
+export interface AdminIntegrityEventMetadata {
+  duration_ms?: number;
+  confidence?: number;
+  face_count?: number;
+  reason?: string;
+  detector_backend?: 'mediapipe' | 'native' | 'unavailable';
+}
+
+export interface AdminIntegrityClientEvent {
+  id: string;
+  attempt_id: string;
+  category: IntegritySignalCategory;
+  event_type: IntegritySignalEventType;
+  recorded_at: string;
+  metadata: AdminIntegrityEventMetadata;
+  trust_level: 'CLIENT_OBSERVATION';
+}
+
+export interface AdminIntegrityLifecycleEvent {
+  event_type: IntegrityLifecycleEventType;
+  timestamp: string;
+  trust_level: 'SERVER_AUTHORITATIVE';
+  metadata: Record<string, unknown>;
+}
+
+export interface AdminIntegrityReviewRecord {
+  id: string;
+  attempt_id: string;
+  assessment_id: string;
+  candidate_id: string;
+  camera_policy: IntegrityCameraPolicy;
+  status: IntegrityReviewStatus;
+  created_at: string;
+  updated_at: string;
+  latest_decision_at: string | null;
+  reviewer_id: string | null;
+  summary: {
+    total_events: number;
+    browser_events: number;
+    camera_events: number;
+    event_counts_by_type: Record<IntegritySignalEventType, number>;
+    first_camera_interrupted_at: string | null;
+    latest_event_at: string | null;
+    trigger_reason: string | null;
+  };
+}
+
+export interface AdminIntegrityReviewAuditEntry {
+  id: string;
+  review_id: string;
+  attempt_id: string;
+  admin_id: string | null;
+  action: 'REVIEW_CREATED' | 'STATUS_CHANGED';
+  previous_status: IntegrityReviewStatus | null;
+  new_status: IntegrityReviewStatus;
+  explanation: string;
+  created_at: string;
+}
+
+export interface AdminAttemptIntegrityDetailResponse {
+  attempt: {
+    id: string;
+    attempt_number: number;
+    max_attempts: number;
+    status: AttemptMonitoringStatus;
+    started_at: string;
+    expires_at: string;
+    duration_minutes: number;
+    created_at: string;
+    updated_at: string;
+  };
+  assessment: {
+    id: string;
+    title: string;
+    difficulty: string;
+    status: string | null;
+    camera_policy: IntegrityCameraPolicy;
+    passing_score: number;
+  };
+  candidate: {
+    id: string;
+    first_name: string;
+    last_name: string;
+    full_name: string;
+    email: string;
+  };
+  submission: {
+    id: string;
+    status: string;
+    submitted_at: string;
+    reviewed_at: string | null;
+    passed: boolean | null;
+    final_score: number | null;
+    final_percentage: number | null;
+    total_max_points: number;
+  } | null;
+  camera_policy: IntegrityCameraPolicy;
+  integrity_review_required: boolean;
+  review_status: IntegrityReviewStatus | null;
+  review: AdminIntegrityReviewRecord | null;
+  camera_interruption_summary: {
+    first_interrupted_at: string | null;
+    latest_interrupted_at: string | null;
+    disconnect_count: number;
+    permission_denied_count: number;
+  };
+  event_counts: {
+    total: number;
+    by_category: {
+      BROWSER: number;
+      CAMERA: number;
+    };
+    by_type: Record<IntegritySignalEventType, number>;
+  };
+  events: AdminIntegrityClientEvent[];
+  lifecycle_events: AdminIntegrityLifecycleEvent[];
+  audit_history: AdminIntegrityReviewAuditEntry[];
+}
+
+
