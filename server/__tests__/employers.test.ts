@@ -193,7 +193,7 @@ describe('Employer Talent Discovery & Candidate Passport API', () => {
         skill_ids: params.skillIds,
         difficulty: params.difficulty ?? 'INTERMEDIATE',
         duration_minutes: 20,
-        max_attempts: params.maxAttempts ?? 3,
+        max_attempts: params.maxAttempts ?? 1,
         passing_score: params.passingScore ?? 70,
       }),
     });

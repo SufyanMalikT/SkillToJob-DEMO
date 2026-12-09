@@ -3,6 +3,10 @@ export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
 export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
+export type ResultDisclosureStatus =
+  | 'PENDING_EVALUATION'
+  | 'WITHHELD_RETAKES_OPEN'
+  | 'DISCLOSED';
 
 export interface SkillSummary {
   id: string;
@@ -56,7 +60,6 @@ export interface CandidateAssessmentSummary {
 
 export interface CandidateAssessmentDetail extends CandidateAssessmentSummary {
   instructions: string;
-  tasks: CandidateTask[];
 }
 
 export interface AttemptResponse {
@@ -81,8 +84,6 @@ export interface SubmissionTaskSnapshot {
   selected_option_text: string | null;
   is_answered: boolean;
   evaluation_status: 'AUTO_SCORED' | 'PENDING_EVALUATION';
-  score: number | null;
-  is_correct: boolean | null;
 }
 
 export interface AssessmentSubmission {
@@ -95,7 +96,14 @@ export interface AssessmentSubmission {
   status: SubmissionStatus;
   submitted_at: string;
   passing_score: number;
-  objective_score: number;
+  results_disclosed?: boolean;
+  disclosure_status?: ResultDisclosureStatus;
+  attempts_used?: number;
+  max_attempts?: number;
+  attempts_remaining?: number;
+  retake_window_closed?: boolean;
+  assessment_status?: AssessmentStatus;
+  objective_score: number | null;
   objective_max_points: number;
   objective_percentage: number | null;
   manual_max_points: number;
@@ -119,6 +127,7 @@ export interface AssessmentAttempt {
   id: string;
   assessment: string;
   assessment_title: string;
+  assessment_difficulty?: AssessmentDifficulty;
   candidate: string;
   attempt_number: number;
   status: AttemptStatus;

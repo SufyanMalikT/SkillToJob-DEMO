@@ -616,4 +616,78 @@ describe('Candidate Skill Passport', () => {
       rendered.unmount();
     }
   });
+
+  it('renders withheld result notices cleanly in assessment history when retakes remain open', async () => {
+    const withheldPassport: CandidatePassport = {
+      ...emptyPassport,
+      summary: {
+        ...emptyPassport.summary,
+        pending_evaluations_count: 1,
+      },
+      assessment_history: [
+        {
+          submission_id: 'sub-wh-1',
+          attempt_id: 'att-wh-1',
+          assessment_id: 'assess-wh-1',
+          assessment_title: 'TypeScript Generics Lab',
+          attempt_number: 1,
+          status: 'AUTO_GRADED',
+          submitted_at: '2026-12-08T13:00:00Z',
+          reviewed_at: null,
+          final_score: null,
+          total_max_points: 20,
+          final_percentage: null,
+          passing_score: 70,
+          passed: null,
+          results_disclosed: false,
+          disclosure_status: 'WITHHELD_RETAKES_OPEN',
+          attempts_remaining: 2,
+          retake_window_closed: false,
+          skills: [{ id: 'skill-ts', name: 'TypeScript', category: 'Frontend' }],
+        },
+        {
+          submission_id: 'sub-wh-2',
+          attempt_id: 'att-wh-2',
+          assessment_id: 'assess-wh-2',
+          assessment_title: 'System Design Review',
+          attempt_number: 1,
+          status: 'PENDING_EVALUATION',
+          submitted_at: '2026-12-08T13:30:00Z',
+          reviewed_at: null,
+          final_score: null,
+          total_max_points: 50,
+          final_percentage: null,
+          passing_score: 70,
+          passed: null,
+          results_disclosed: false,
+          disclosure_status: 'PENDING_EVALUATION',
+          attempts_remaining: 1,
+          retake_window_closed: false,
+          skills: [{ id: 'skill-arch', name: 'Architecture', category: 'Backend' }],
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(candidateUser);
+      if (url.endsWith('/v1/candidate/passport/')) return jsonResponse(withheldPassport);
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderPassportApp();
+
+    const historySection = await screen.findByRole('region', { name: 'Assessment History' });
+    expect(within(historySection).getByText('TypeScript Generics Lab')).toBeInTheDocument();
+    expect(within(historySection).getByText('Results Withheld')).toBeInTheDocument();
+    expect(
+      within(historySection).getByText('Results withheld while retakes remain'),
+    ).toBeInTheDocument();
+
+    expect(within(historySection).getByText('System Design Review')).toBeInTheDocument();
+    expect(within(historySection).getByText('Pending Evaluation')).toBeInTheDocument();
+    expect(
+      within(historySection).getByText('Awaiting evaluation · Retakes open'),
+    ).toBeInTheDocument();
+  });
 });

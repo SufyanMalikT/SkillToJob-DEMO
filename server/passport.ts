@@ -4,6 +4,9 @@ import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import { getSkillsSummary } from './assessments.ts';
 import {
   getOrCreateCandidateProfile,
+  getSubmissionDisclosureState,
+  isSubmissionResultDisclosed,
+  reconcileAllCandidateAssessments,
   store,
   type CandidateSkillRecord,
   type SkillEvidenceRecord,
@@ -51,6 +54,7 @@ function serializeEvidenceItem(ev: SkillEvidenceRecord) {
 }
 
 export function buildCandidatePassport(user: UserRecord) {
+  reconcileAllCandidateAssessments(user.id);
   const profile = getOrCreateCandidateProfile(user.id);
 
   const candidateSkillBySkillId = new Map<string, CandidateSkillRecord>();
@@ -137,22 +141,32 @@ export function buildCandidatePassport(user: UserRecord) {
       (a, b) =>
         b.submitted_at.localeCompare(a.submitted_at) || b.created_at.localeCompare(a.created_at),
     )
-    .map((sub) => ({
-      submission_id: sub.id,
-      attempt_id: sub.attempt_id,
-      assessment_id: sub.assessment_id,
-      assessment_title: sub.assessment_title,
-      attempt_number: sub.attempt_number,
-      status: sub.status,
-      submitted_at: sub.submitted_at,
-      reviewed_at: sub.reviewed_at,
-      final_score: sub.final_score,
-      total_max_points: sub.total_max_points,
-      final_percentage: sub.final_percentage,
-      passing_score: sub.passing_score,
-      passed: sub.passed,
-      skills: getSkillsSummary(sub.assessment_skill_ids),
-    }));
+    .map((sub) => {
+      const disclosure = getSubmissionDisclosureState(sub);
+      const disclosed = disclosure.resultsDisclosed;
+      return {
+        submission_id: sub.id,
+        attempt_id: sub.attempt_id,
+        assessment_id: sub.assessment_id,
+        assessment_title: sub.assessment_title,
+        attempt_number: sub.attempt_number,
+        status: sub.status,
+        results_disclosed: disclosed,
+        disclosure_status: disclosure.disclosureStatus,
+        retake_window_closed: disclosure.retakeWindowClosed,
+        attempts_used: disclosure.attemptsUsed,
+        max_attempts: disclosure.maxAttempts,
+        attempts_remaining: disclosure.attemptsRemaining,
+        submitted_at: sub.submitted_at,
+        reviewed_at: disclosed ? sub.reviewed_at : null,
+        final_score: disclosed ? sub.final_score : null,
+        total_max_points: sub.total_max_points,
+        final_percentage: disclosed ? sub.final_percentage : null,
+        passing_score: sub.passing_score,
+        passed: disclosed ? sub.passed : null,
+        skills: getSkillsSummary(sub.assessment_skill_ids),
+      };
+    });
 
   return {
     profile: {
@@ -174,7 +188,9 @@ export function buildCandidatePassport(user: UserRecord) {
       verified_skills_count: verifiedSkills.length,
       self_reported_only_count: selfReportedSkills.length,
       total_evidence_count: candidateEvidence.length,
-      passed_assessments_count: candidateSubmissions.filter((sub) => sub.passed === true).length,
+      passed_assessments_count: candidateSubmissions.filter(
+        (sub) => isSubmissionResultDisclosed(sub) && sub.passed === true,
+      ).length,
       pending_evaluations_count: candidateSubmissions.filter(
         (sub) => sub.status === 'PENDING_EVALUATION',
       ).length,

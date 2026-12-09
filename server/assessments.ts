@@ -3,11 +3,14 @@ import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
+  calculatePercentage,
+  expireStaleAttempts,
+  getSubmissionDisclosureState,
+  hasMetPassingThreshold,
   nowIso,
-  recordVerifiedSkillEvidence,
+  reconcileAssessmentEvidence,
   slugify,
   store,
-  verifyMatchingCandidateSkills,
   type AssessmentAttemptRecord,
   type AssessmentDifficulty,
   type AssessmentRecord,
@@ -148,22 +151,6 @@ function serializeAdminAssessmentDetail(a: AssessmentRecord) {
   };
 }
 
-function expireStaleAttempts(candidateId: string, assessmentId?: string): void {
-  const nowMs = Date.now();
-  const ts = nowIso();
-  for (const attempt of store.attempts.values()) {
-    if (
-      attempt.candidateId === candidateId &&
-      attempt.status === 'IN_PROGRESS' &&
-      (!assessmentId || attempt.assessmentId === assessmentId) &&
-      Date.parse(attempt.expires_at) <= nowMs
-    ) {
-      attempt.status = 'EXPIRED';
-      attempt.updated_at = ts;
-    }
-  }
-}
-
 function serializeCandidateTask(t: AssessmentTaskRecord) {
   const options =
     t.task_type === 'MULTIPLE_CHOICE' && Array.isArray(t.config.options)
@@ -234,22 +221,56 @@ function findSubmissionByAttemptId(attemptId: string): SubmissionRecord | undefi
   return undefined;
 }
 
-function serializeSubmission(submission: SubmissionRecord): SubmissionRecord {
+function serializeCandidateSubmission(submission: SubmissionRecord) {
+  const disclosure = getSubmissionDisclosureState(submission);
+  const disclosed = disclosure.resultsDisclosed;
   return {
-    ...submission,
+    id: submission.id,
+    attempt_id: submission.attempt_id,
+    assessment_id: submission.assessment_id,
+    assessment_title: submission.assessment_title,
     assessment_skill_ids: [...submission.assessment_skill_ids],
-    evaluation: submission.evaluation
-      ? {
-          ...submission.evaluation,
-          task_evaluations: submission.evaluation.task_evaluations.map((te) => ({
-            ...te,
-            criterion_scores: te.criterion_scores.map((cs) => ({ ...cs })),
-          })),
-          verified_skill_ids: [...submission.evaluation.verified_skill_ids],
-          unmatched_assessment_skill_ids: [...submission.evaluation.unmatched_assessment_skill_ids],
-        }
-      : null,
-    responses_snapshot: submission.responses_snapshot.map((item) => ({ ...item })),
+    candidate_id: submission.candidate_id,
+    attempt_number: submission.attempt_number,
+    status: submission.status,
+    submitted_at: submission.submitted_at,
+    passing_score: submission.passing_score,
+    results_disclosed: disclosed,
+    disclosure_status: disclosure.disclosureStatus,
+    attempts_used: disclosure.attemptsUsed,
+    max_attempts: disclosure.maxAttempts,
+    attempts_remaining: disclosure.attemptsRemaining,
+    retake_window_closed: disclosure.retakeWindowClosed,
+    assessment_status: disclosure.assessmentStatus,
+    objective_score: disclosed ? submission.objective_score : null,
+    objective_max_points: submission.objective_max_points,
+    objective_percentage: disclosed ? submission.objective_percentage : null,
+    manual_max_points: submission.manual_max_points,
+    total_max_points: submission.total_max_points,
+    requires_manual_evaluation: submission.requires_manual_evaluation,
+    pending_manual_tasks: submission.pending_manual_tasks,
+    answered_tasks: submission.answered_tasks,
+    total_tasks: submission.total_tasks,
+    passed: disclosed ? submission.passed : null,
+    manual_score: disclosed ? submission.manual_score : null,
+    final_score: disclosed ? submission.final_score : null,
+    final_percentage: disclosed ? submission.final_percentage : null,
+    reviewed_at: disclosed ? submission.reviewed_at : null,
+    overall_feedback: disclosed ? submission.overall_feedback : null,
+    responses_snapshot: submission.responses_snapshot.map((item) => ({
+      task_id: item.task_id,
+      task_title: item.task_title,
+      task_type: item.task_type,
+      order: item.order,
+      max_points: item.max_points,
+      response_text: item.response_text,
+      selected_option_id: item.selected_option_id,
+      selected_option_text: item.selected_option_text,
+      is_answered: item.is_answered,
+      evaluation_status: item.evaluation_status,
+    })),
+    created_at: submission.created_at,
+    updated_at: submission.updated_at,
   };
 }
 
@@ -263,13 +284,14 @@ function serializeAttempt(attempt: AssessmentAttemptRecord) {
     id: attempt.id,
     assessment: attempt.assessmentId,
     assessment_title: assessment?.title ?? '',
+    assessment_difficulty: assessment?.difficulty ?? 'INTERMEDIATE',
     candidate: attempt.candidateId,
     attempt_number: attempt.attempt_number,
     status: attempt.status,
     started_at: attempt.started_at,
     expires_at: attempt.expires_at,
     responses,
-    submission: submission ? serializeSubmission(submission) : null,
+    submission: submission ? serializeCandidateSubmission(submission) : null,
     created_at: attempt.created_at,
     updated_at: attempt.updated_at,
   };
@@ -611,10 +633,58 @@ assessmentsRouter.post(
       res.status(400).json({ status: ['Archived assessments cannot be published.'] });
       return;
     }
-    if (getAssessmentTasks(record.id).length === 0) {
+    const tasks = getAssessmentTasks(record.id);
+    if (tasks.length === 0) {
       res.status(400).json({ detail: 'Assessment must contain at least one task before publishing.' });
       return;
     }
+
+    const taskErrors: string[] = [];
+    for (const task of tasks) {
+      if (task.task_type === 'MULTIPLE_CHOICE') {
+        const checked = validateMultipleChoiceConfig(task.config);
+        if (checked.error) {
+          taskErrors.push(`Task "${task.title}": ${checked.error}`);
+        }
+      }
+
+      const criteria = getTaskCriteria(task.id);
+      if (criteria.length > 0) {
+        let hasInvalidCriterion = false;
+        let totalCriterionPoints = 0;
+
+        for (const criterion of criteria) {
+          if (
+            !criterion.title.trim() ||
+            !Number.isInteger(criterion.max_points) ||
+            criterion.max_points < 1
+          ) {
+            hasInvalidCriterion = true;
+          } else {
+            totalCriterionPoints += criterion.max_points;
+          }
+        }
+
+        if (hasInvalidCriterion) {
+          taskErrors.push(
+            `Task "${task.title}" contains malformed evaluation criteria. Every criterion requires a non-empty title and positive integer max_points.`,
+          );
+        } else if (totalCriterionPoints < task.points) {
+          taskErrors.push(
+            `Task "${task.title}" rubric criteria total (${totalCriterionPoints} pts) must be at least the task's ${task.points} maximum points.`,
+          );
+        }
+      }
+    }
+
+    if (taskErrors.length > 0) {
+      res.status(400).json({
+        detail: taskErrors[0],
+        tasks: taskErrors,
+      });
+      return;
+    }
+
     const ts = nowIso();
     record.status = 'PUBLISHED';
     record.published_at = ts;
@@ -641,6 +711,26 @@ assessmentsRouter.post(
     record.status = 'ARCHIVED';
     record.archived_at = ts;
     record.updated_at = ts;
+
+    const candidateIdsToReconcile = new Set<string>();
+    for (const attempt of store.attempts.values()) {
+      if (attempt.assessmentId === record.id) {
+        if (attempt.status === 'IN_PROGRESS') {
+          attempt.status = 'EXPIRED';
+          attempt.updated_at = ts;
+        }
+        candidateIdsToReconcile.add(attempt.candidateId);
+      }
+    }
+    for (const submission of store.submissions.values()) {
+      if (submission.assessment_id === record.id) {
+        candidateIdsToReconcile.add(submission.candidate_id);
+      }
+    }
+    for (const candidateId of candidateIdsToReconcile) {
+      reconcileAssessmentEvidence(candidateId, record.id, ts);
+    }
+
     res.status(200).json(serializeAdminAssessmentDetail(record));
   },
 );
@@ -1089,7 +1179,6 @@ assessmentsRouter.get(
     res.status(200).json({
       ...serializeCandidateAssessmentSummary(assessment, candidateId),
       instructions: assessment.instructions,
-      tasks: getAssessmentTasks(assessment.id).map(serializeCandidateTask),
     });
   },
 );
@@ -1181,6 +1270,52 @@ assessmentsRouter.get(
 );
 
 assessmentsRouter.get(
+  '/attempts/:id/tasks/',
+  requireAuth,
+  requireRole('CANDIDATE'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const candidateId = req.user!.id;
+    const attempt = store.attempts.get(String(req.params.id));
+    if (!attempt || attempt.candidateId !== candidateId) {
+      res.status(404).json({ detail: 'Assessment attempt not found.' });
+      return;
+    }
+
+    const assessment = store.assessments.get(attempt.assessmentId);
+    if (!assessment) {
+      res.status(404).json({ detail: 'Assessment not found.' });
+      return;
+    }
+
+    expireStaleAttempts(candidateId, assessment.id);
+
+    if (assessment.status !== 'PUBLISHED') {
+      if (attempt.status === 'IN_PROGRESS') {
+        attempt.status = 'EXPIRED';
+        attempt.updated_at = nowIso();
+      }
+      res.status(403).json({
+        detail: 'Protected assessment tasks are unavailable because this assessment is not published.',
+      });
+      return;
+    }
+
+    if (attempt.status !== 'IN_PROGRESS' || Date.parse(attempt.expires_at) <= Date.now()) {
+      if (attempt.status === 'IN_PROGRESS') {
+        attempt.status = 'EXPIRED';
+        attempt.updated_at = nowIso();
+      }
+      res.status(403).json({
+        detail: 'Protected assessment tasks are only available while the attempt is in progress.',
+      });
+      return;
+    }
+
+    res.status(200).json(getAssessmentTasks(assessment.id).map(serializeCandidateTask));
+  },
+);
+
+assessmentsRouter.get(
   '/attempts/:attemptPk/responses/',
   requireAuth,
   requireRole('CANDIDATE'),
@@ -1211,6 +1346,18 @@ function handleUpsertResponse(req: AuthenticatedRequest, res: Response): void {
   if (attempt.status === 'SUBMITTED') {
     res.status(400).json({
       detail: 'This attempt has already been submitted and can no longer be modified.',
+    });
+    return;
+  }
+
+  const assessment = store.assessments.get(attempt.assessmentId);
+  if (!assessment || assessment.status !== 'PUBLISHED') {
+    if (attempt.status === 'IN_PROGRESS') {
+      attempt.status = 'EXPIRED';
+      attempt.updated_at = nowIso();
+    }
+    res.status(400).json({
+      detail: 'This assessment has been archived and attempts can no longer be modified.',
     });
     return;
   }
@@ -1347,18 +1494,29 @@ assessmentsRouter.post(
         return;
       }
 
+      const assessment = store.assessments.get(attempt.assessmentId);
+      if (!assessment) {
+        res.status(404).json({ detail: 'Assessment not found.' });
+        return;
+      }
+
+      if (assessment.status !== 'PUBLISHED') {
+        if (attempt.status === 'IN_PROGRESS') {
+          attempt.status = 'EXPIRED';
+          attempt.updated_at = nowIso();
+        }
+        res.status(400).json({
+          detail: 'This assessment has been archived and can no longer be submitted.',
+        });
+        return;
+      }
+
       if (attempt.status === 'EXPIRED' || Date.parse(attempt.expires_at) <= Date.now()) {
         if (attempt.status !== 'EXPIRED') {
           attempt.status = 'EXPIRED';
           attempt.updated_at = nowIso();
         }
         res.status(400).json({ detail: 'This attempt has expired and can no longer be submitted.' });
-        return;
-      }
-
-      const assessment = store.assessments.get(attempt.assessmentId);
-      if (!assessment) {
-        res.status(404).json({ detail: 'Assessment not found.' });
         return;
       }
 
@@ -1445,15 +1603,14 @@ assessmentsRouter.post(
 
       const requiresManualEvaluation = pendingManualTasks > 0;
       const totalMaxPoints = objectiveMaxPoints + manualMaxPoints;
-      const objectivePercentage =
-        objectiveMaxPoints > 0 ? Math.round((objectiveScore / objectiveMaxPoints) * 100) : null;
+      const objectivePercentage = calculatePercentage(objectiveScore, objectiveMaxPoints);
       const status: SubmissionStatus = requiresManualEvaluation
         ? 'PENDING_EVALUATION'
         : 'AUTO_GRADED';
       const passed = requiresManualEvaluation
         ? null
         : objectiveMaxPoints > 0
-          ? (objectivePercentage ?? 0) >= assessment.passing_score
+          ? hasMetPassingThreshold(objectiveScore, objectiveMaxPoints, assessment.passing_score)
           : null;
 
       const ts = nowIso();
@@ -1499,12 +1656,9 @@ assessmentsRouter.post(
 
       store.submissions.set(submission.id, submission);
 
-      if (!requiresManualEvaluation && passed === true) {
-        recordVerifiedSkillEvidence(submission, assessment, 'AUTO_GRADED', ts);
-        verifyMatchingCandidateSkills(candidateId, assessmentSkillIds, ts);
-      }
+      reconcileAssessmentEvidence(candidateId, assessment.id, ts);
 
-      res.status(201).json(serializeSubmission(submission));
+      res.status(201).json(serializeCandidateSubmission(submission));
     } finally {
       submittingAttempts.delete(attempt.id);
     }

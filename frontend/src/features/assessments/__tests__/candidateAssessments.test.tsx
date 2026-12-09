@@ -39,42 +39,43 @@ describe('Candidate Assessment Flows', () => {
     published_at: '2026-12-07T00:00:00Z',
   };
 
+  const protectedTasks = [
+    {
+      id: 'task-1',
+      title: 'HTTP Status Selection',
+      prompt: 'Which status code confirms resource creation?',
+      task_type: 'MULTIPLE_CHOICE' as const,
+      order: 1,
+      points: 20,
+      options: [
+        { id: 'opt-200', text: '200 OK' },
+        { id: 'opt-201', text: '201 Created' },
+      ],
+      criteria: [],
+    },
+    {
+      id: 'task-2',
+      title: 'Query Optimization',
+      prompt: 'Describe how to eliminate N+1 queries in DRF ViewSets.',
+      task_type: 'PRACTICAL_TEXT' as const,
+      order: 2,
+      points: 30,
+      options: [],
+      criteria: [
+        {
+          id: 'crit-1',
+          title: 'ORM Eager Loading',
+          description: 'Explains select_related and prefetch_related.',
+          max_points: 15,
+          order: 1,
+        },
+      ],
+    },
+  ];
+
   const assessmentDetail: CandidateAssessmentDetail = {
     ...assessmentSummary,
     instructions: 'Complete all practical and multiple choice tasks carefully.',
-    tasks: [
-      {
-        id: 'task-1',
-        title: 'HTTP Status Selection',
-        prompt: 'Which status code confirms resource creation?',
-        task_type: 'MULTIPLE_CHOICE',
-        order: 1,
-        points: 20,
-        options: [
-          { id: 'opt-200', text: '200 OK' },
-          { id: 'opt-201', text: '201 Created' },
-        ],
-        criteria: [],
-      },
-      {
-        id: 'task-2',
-        title: 'Query Optimization',
-        prompt: 'Describe how to eliminate N+1 queries in DRF ViewSets.',
-        task_type: 'PRACTICAL_TEXT',
-        order: 2,
-        points: 30,
-        options: [],
-        criteria: [
-          {
-            id: 'crit-1',
-            title: 'ORM Eager Loading',
-            description: 'Explains select_related and prefetch_related.',
-            max_points: 15,
-            order: 1,
-          },
-        ],
-      },
-    ],
   };
 
   const activeAttempt: AssessmentAttempt = {
@@ -171,6 +172,9 @@ describe('Candidate Assessment Flows', () => {
       if (url.endsWith('/v1/attempts/attempt-1/') && method === 'GET') {
         return jsonResponse(activeAttempt);
       }
+      if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
+        return jsonResponse(protectedTasks);
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -185,12 +189,15 @@ describe('Candidate Assessment Flows', () => {
 
     expect(await screen.findByText('Backend API Architecture')).toBeInTheDocument();
     expect(screen.getByText(/Complete all practical/)).toBeInTheDocument();
-    expect(screen.getByText('ORM Eager Loading')).toBeInTheDocument();
+    expect(screen.getByText('2 total tasks')).toBeInTheDocument();
+    expect(screen.queryByText('Which status code confirms resource creation?')).not.toBeInTheDocument();
+    expect(screen.queryByText('ORM Eager Loading')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Start Assessment' }));
 
     expect(await screen.findByText('Attempt #1')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'HTTP Status Selection' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '201 Created' })).toBeInTheDocument();
   });
 
   it('saves MCQ and practical responses, navigates tasks, and confirms exiting an active attempt', async () => {
@@ -205,6 +212,9 @@ describe('Candidate Assessment Flows', () => {
       }
       if (url.endsWith('/v1/attempts/attempt-1/') && method === 'GET') {
         return jsonResponse(activeAttempt);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
+        return jsonResponse(protectedTasks);
       }
       if (url.endsWith('/v1/attempts/attempt-1/responses/') && method === 'PUT') {
         const body = JSON.parse(String(init?.body)) as {
@@ -296,7 +306,11 @@ describe('Candidate Assessment Flows', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This attempt timer has expired');
-    expect(screen.getByRole('button', { name: 'Save Progress' })).toBeDisabled();
+    expect(screen.getByText('Attempt Closed (Read-Only)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Progress' })).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([callUrl]) => String(callUrl).endsWith('/v1/attempts/attempt-1/tasks/')),
+    ).toBe(false);
   });
 
   it('derives timer from server expires_at without resetting and transitions cleanly when save rejects as expired', async () => {
@@ -320,6 +334,9 @@ describe('Candidate Assessment Flows', () => {
       }
       if (url.endsWith('/v1/attempts/attempt-1/') && method === 'GET') {
         return jsonResponse(attemptExpiredOnServer ? expiredCopy : tenMinutesLeftAttempt);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
+        return jsonResponse(protectedTasks);
       }
       if (url.endsWith('/v1/attempts/attempt-1/responses/') && method === 'PUT') {
         attemptExpiredOnServer = true;
@@ -366,6 +383,9 @@ describe('Candidate Assessment Flows', () => {
       }
       if (url.endsWith('/v1/attempts/attempt-1/') && method === 'GET') {
         return jsonResponse(activeAttempt);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
+        return jsonResponse(protectedTasks);
       }
       if (url.endsWith('/v1/attempts/attempt-1/responses/') && method === 'PUT') {
         const body = JSON.parse(String(init?.body)) as {
@@ -440,9 +460,16 @@ describe('Candidate Assessment Flows', () => {
           status: 'PENDING_EVALUATION',
           submitted_at: '2026-12-08T10:00:00Z',
           passing_score: 75,
-          objective_score: 20,
+          results_disclosed: false,
+          disclosure_status: 'PENDING_EVALUATION',
+          attempts_used: 1,
+          max_attempts: 3,
+          attempts_remaining: 2,
+          retake_window_closed: false,
+          assessment_status: 'PUBLISHED',
+          objective_score: null,
           objective_max_points: 20,
-          objective_percentage: 100,
+          objective_percentage: null,
           manual_max_points: 30,
           total_max_points: 50,
           requires_manual_evaluation: true,
@@ -462,8 +489,6 @@ describe('Candidate Assessment Flows', () => {
               selected_option_text: '201 Created',
               is_answered: true,
               evaluation_status: 'AUTO_SCORED',
-              score: 20,
-              is_correct: true,
             },
             {
               task_id: 'task-2',
@@ -476,8 +501,6 @@ describe('Candidate Assessment Flows', () => {
               selected_option_text: null,
               is_answered: false,
               evaluation_status: 'PENDING_EVALUATION',
-              score: null,
-              is_correct: null,
             },
           ],
           created_at: '2026-12-08T10:00:00Z',
@@ -490,15 +513,19 @@ describe('Candidate Assessment Flows', () => {
     expect(await screen.findByText('Assessment submitted successfully')).toBeInTheDocument();
     expect(screen.getByText('Pending Manual Evaluation')).toBeInTheDocument();
     expect(screen.getByTestId('submission-objective-score')).toHaveTextContent(
-      '20 / 20 pts (100%)',
+      'Withheld until retake window closes',
     );
+    expect(screen.getByTestId('submission-disclosure-notice')).toHaveTextContent(
+      /awaiting manual evaluation/i,
+    );
+    expect(screen.getByText('Auto-scored (20 pts max)')).toBeInTheDocument();
     expect(screen.queryByText(/Passed/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Progress' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: '201 Created' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Submit Assessment' })).not.toBeInTheDocument();
   });
 
-  it('hydrates an already-submitted attempt in read-only mode with its scoring summary', async () => {
+  it('hydrates an already-submitted attempt in read-only mode with its scoring summary without fetching protected tasks', async () => {
     const submittedAttempt: AssessmentAttempt = {
       ...activeAttempt,
       status: 'SUBMITTED',
@@ -522,7 +549,20 @@ describe('Candidate Assessment Flows', () => {
         answered_tasks: 1,
         total_tasks: 1,
         passed: true,
-        responses_snapshot: [],
+        responses_snapshot: [
+          {
+            task_id: 'task-1',
+            task_title: 'HTTP Status Selection',
+            task_type: 'MULTIPLE_CHOICE',
+            order: 1,
+            max_points: 20,
+            response_text: '',
+            selected_option_id: 'opt-201',
+            selected_option_text: '201 Created',
+            is_answered: true,
+            evaluation_status: 'AUTO_SCORED',
+          },
+        ],
         created_at: '2026-12-08T09:30:00Z',
         updated_at: '2026-12-08T09:30:00Z',
       },
@@ -549,7 +589,182 @@ describe('Candidate Assessment Flows', () => {
 
     expect(await screen.findByText('Assessment submission recorded')).toBeInTheDocument();
     expect(screen.getByText('Passed (75% required)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Progress' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: '200 OK' })).toBeDisabled();
+    expect(screen.getByText('Recorded Responses (Read-Only)')).toBeInTheDocument();
+    expect(screen.getByText('201 Created')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Progress' })).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([callUrl]) => String(callUrl).endsWith('/v1/attempts/attempt-1/tasks/')),
+    ).toBe(false);
+  });
+
+  it('renders clear withheld status when evaluation is complete but retakes remain open', async () => {
+    const withheldAttempt: AssessmentAttempt = {
+      ...activeAttempt,
+      status: 'SUBMITTED',
+      submission: {
+        id: 'sub-withheld',
+        attempt_id: 'attempt-1',
+        assessment_id: 'assess-1',
+        assessment_title: 'Backend API Architecture',
+        candidate_id: 'cand-1',
+        attempt_number: 1,
+        status: 'AUTO_GRADED',
+        submitted_at: '2026-12-08T09:30:00Z',
+        passing_score: 75,
+        results_disclosed: false,
+        disclosure_status: 'WITHHELD_RETAKES_OPEN',
+        attempts_used: 1,
+        max_attempts: 3,
+        attempts_remaining: 2,
+        retake_window_closed: false,
+        assessment_status: 'PUBLISHED',
+        objective_score: null,
+        objective_max_points: 20,
+        objective_percentage: null,
+        manual_max_points: 0,
+        total_max_points: 20,
+        requires_manual_evaluation: false,
+        pending_manual_tasks: 0,
+        answered_tasks: 1,
+        total_tasks: 1,
+        manual_score: null,
+        final_score: null,
+        final_percentage: null,
+        passed: null,
+        overall_feedback: null,
+        responses_snapshot: [],
+        created_at: '2026-12-08T09:30:00Z',
+        updated_at: '2026-12-08T09:30:00Z',
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/assessments/assess-1/')) return jsonResponse(assessmentDetail);
+      if (url.endsWith('/v1/attempts/attempt-1/')) return jsonResponse(withheldAttempt);
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/assessments/assess-1/attempt/attempt-1']}>
+        <Routes>
+          <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Assessment submission recorded')).toBeInTheDocument();
+    expect(screen.getByText('Results Withheld (Retakes Open)')).toBeInTheDocument();
+    expect(screen.getByTestId('submission-disclosure-notice')).toHaveTextContent(
+      /retakes remain.*2 retakes remaining/i,
+    );
+    expect(screen.getByTestId('submission-objective-score')).toHaveTextContent(
+      'Withheld until retake window closes',
+    );
+    expect(screen.queryByText(/Passed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not Passed/)).not.toBeInTheDocument();
+  });
+
+  it('renders disclosed summary when all attempts are exhausted or when an archived assessment closes retakes, while keeping pending archived evaluations withheld', async () => {
+    const disclosedArchivedAttempt: AssessmentAttempt = {
+      ...activeAttempt,
+      status: 'SUBMITTED',
+      submission: {
+        id: 'sub-arch-disclosed',
+        attempt_id: 'attempt-1',
+        assessment_id: 'assess-1',
+        assessment_title: 'Backend API Architecture',
+        candidate_id: 'cand-1',
+        attempt_number: 1,
+        status: 'EVALUATED',
+        submitted_at: '2026-12-08T09:30:00Z',
+        passing_score: 75,
+        results_disclosed: true,
+        disclosure_status: 'DISCLOSED',
+        attempts_used: 1,
+        max_attempts: 3,
+        attempts_remaining: 2,
+        retake_window_closed: true,
+        assessment_status: 'ARCHIVED',
+        objective_score: 20,
+        objective_max_points: 20,
+        objective_percentage: 100,
+        manual_max_points: 0,
+        total_max_points: 20,
+        requires_manual_evaluation: false,
+        pending_manual_tasks: 0,
+        answered_tasks: 1,
+        total_tasks: 1,
+        manual_score: null,
+        final_score: 20,
+        final_percentage: 100,
+        passed: true,
+        overall_feedback: 'Strong architecture rationale.',
+        responses_snapshot: [],
+        created_at: '2026-12-08T09:30:00Z',
+        updated_at: '2026-12-08T10:00:00Z',
+      },
+    };
+
+    const pendingArchivedAttempt: AssessmentAttempt = {
+      ...activeAttempt,
+      id: 'attempt-2',
+      status: 'SUBMITTED',
+      submission: {
+        ...disclosedArchivedAttempt.submission!,
+        id: 'sub-arch-pending',
+        attempt_id: 'attempt-2',
+        status: 'PENDING_EVALUATION',
+        results_disclosed: false,
+        disclosure_status: 'PENDING_EVALUATION',
+        requires_manual_evaluation: true,
+        pending_manual_tasks: 1,
+        objective_score: null,
+        objective_percentage: null,
+        final_score: null,
+        final_percentage: null,
+        passed: null,
+        overall_feedback: null,
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/assessments/assess-1/')) return jsonResponse(assessmentDetail);
+      if (url.endsWith('/v1/attempts/attempt-1/')) return jsonResponse(disclosedArchivedAttempt);
+      if (url.endsWith('/v1/attempts/attempt-2/')) return jsonResponse(pendingArchivedAttempt);
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    const firstRender = render(
+      <MemoryRouter initialEntries={['/assessments/assess-1/attempt/attempt-1']}>
+        <Routes>
+          <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Passed (75% required)')).toBeInTheDocument();
+    expect(screen.getByTestId('submission-disclosure-notice')).toHaveTextContent(
+      /archived and closed.*final results.*now available/i,
+    );
+    expect(screen.getByText('Strong architecture rationale.')).toBeInTheDocument();
+    firstRender.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/assessments/assess-1/attempt/attempt-2']}>
+        <Routes>
+          <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Pending Manual Evaluation')).toBeInTheDocument();
+    expect(screen.getByTestId('submission-disclosure-notice')).toHaveTextContent(
+      /archived and closed.*awaiting manual evaluation/i,
+    );
+    expect(screen.getByTestId('submission-objective-score')).toHaveTextContent(
+      'Pending final evaluation',
+    );
   });
 });

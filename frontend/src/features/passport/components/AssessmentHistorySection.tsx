@@ -10,8 +10,11 @@ interface AssessmentHistorySectionProps {
 }
 
 function renderStatusBadge(item: PassportHistoryItem) {
-  if (item.status === 'PENDING_EVALUATION') {
+  if (item.status === 'PENDING_EVALUATION' || item.disclosure_status === 'PENDING_EVALUATION') {
     return <Badge variant="evidence">Pending Evaluation</Badge>;
+  }
+  if (item.results_disclosed === false || item.disclosure_status === 'WITHHELD_RETAKES_OPEN') {
+    return <Badge variant="neutral">Results Withheld</Badge>;
   }
   if (item.passed === true) {
     return <Badge variant="verified">Passed</Badge>;
@@ -71,12 +74,22 @@ export function AssessmentHistorySection({ items }: AssessmentHistorySectionProp
 
                 <div className="flex flex-wrap items-center gap-4 sm:justify-end">
                   <div className="text-left sm:text-right">
-                    {item.final_score !== null && item.final_percentage !== null ? (
+                    {item.results_disclosed !== false &&
+                    item.final_score !== null &&
+                    item.final_percentage !== null ? (
                       <p className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
                         {item.final_score} / {item.total_max_points} pts ({item.final_percentage}%)
                       </p>
+                    ) : item.status === 'PENDING_EVALUATION' ? (
+                      <p className="font-mono text-xs text-ink-muted">
+                        {item.retake_window_closed === false
+                          ? 'Awaiting evaluation · Retakes open'
+                          : 'Awaiting evaluation'}
+                      </p>
                     ) : (
-                      <p className="font-mono text-xs text-ink-muted">Awaiting evaluation</p>
+                      <p className="font-mono text-xs text-ink-muted">
+                        Results withheld while retakes remain
+                      </p>
                     )}
                     <p className="font-mono text-[11px] tabular-nums text-ink-muted">
                       Passing score: {item.passing_score}%

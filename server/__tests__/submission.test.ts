@@ -25,18 +25,20 @@ interface SubmissionSnapshot {
   selected_option_text: string | null;
   is_answered: boolean;
   evaluation_status: 'AUTO_SCORED' | 'PENDING_EVALUATION';
-  score: number | null;
-  is_correct: boolean | null;
 }
 
 interface SubmissionPayload {
   id: string;
   attempt_id: string;
   assessment_id: string;
-  status: 'PENDING_EVALUATION' | 'AUTO_GRADED';
+  status: 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
   submitted_at: string;
   passing_score: number;
-  objective_score: number;
+  results_disclosed?: boolean;
+  disclosure_status?: 'PENDING_EVALUATION' | 'WITHHELD_RETAKES_OPEN' | 'DISCLOSED';
+  attempts_remaining?: number;
+  retake_window_closed?: boolean;
+  objective_score: number | null;
   objective_max_points: number;
   objective_percentage: number | null;
   manual_max_points: number;
@@ -118,6 +120,7 @@ describe('Candidate Assessment Submission API', () => {
   async function createMcqOnlyAssessment(
     title: string,
     passingScore: number,
+    maxAttempts = 2,
   ): Promise<{ assessmentId: string; task1Id: string; task2Id: string }> {
     const created = await api<{ id: string }>('/api/v1/admin/assessments/', {
       method: 'POST',
@@ -128,7 +131,7 @@ describe('Candidate Assessment Submission API', () => {
         instructions: 'Answer all multiple choice questions.',
         difficulty: 'BEGINNER',
         duration_minutes: 30,
-        max_attempts: 5,
+        max_attempts: maxAttempts,
         passing_score: passingScore,
       }),
     });
@@ -252,36 +255,43 @@ describe('Candidate Assessment Submission API', () => {
     const sub = submitRes.data;
     expect(sub.attempt_id).toBe(attemptId);
     expect(sub.status).toBe('PENDING_EVALUATION');
-    expect(sub.objective_score).toBe(20);
+    expect(sub.results_disclosed).toBe(false);
+    expect(sub.disclosure_status).toBe('PENDING_EVALUATION');
+    // Objective score and pass/fail remain withheld while pending evaluation / retakes open
+    expect(sub.objective_score).toBeNull();
     expect(sub.objective_max_points).toBe(20);
-    expect(sub.objective_percentage).toBe(100);
+    expect(sub.objective_percentage).toBeNull();
     expect(sub.manual_max_points).toBe(80);
     expect(sub.total_max_points).toBe(100);
     expect(sub.requires_manual_evaluation).toBe(true);
     expect(sub.pending_manual_tasks).toBe(2);
     expect(sub.answered_tasks).toBe(3);
     expect(sub.total_tasks).toBe(3);
-    // Must not declare passed while manual evaluation is pending even though MCQ is 100%
     expect(sub.passed).toBeNull();
 
     const mcqSnap = sub.responses_snapshot.find((s) => s.task_id === TASK_1_MCQ_ID);
     expect(mcqSnap?.evaluation_status).toBe('AUTO_SCORED');
-    expect(mcqSnap?.score).toBe(20);
-    expect(mcqSnap?.is_correct).toBe(true);
     expect(mcqSnap?.selected_option_text).toBe('409 Conflict');
+    expect(Object.prototype.hasOwnProperty.call(mcqSnap, 'score')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(mcqSnap, 'is_correct')).toBe(false);
 
     const shortSnap = sub.responses_snapshot.find((s) => s.task_id === TASK_2_SHORT_ID);
     expect(shortSnap?.evaluation_status).toBe('PENDING_EVALUATION');
-    expect(shortSnap?.score).toBeNull();
-    expect(shortSnap?.is_correct).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(shortSnap, 'score')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(shortSnap, 'is_correct')).toBe(false);
 
     const practicalSnap = sub.responses_snapshot.find((s) => s.task_id === TASK_3_PRACTICAL_ID);
     expect(practicalSnap?.evaluation_status).toBe('PENDING_EVALUATION');
-    expect(practicalSnap?.score).toBeNull();
-    expect(practicalSnap?.is_correct).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(practicalSnap, 'score')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(practicalSnap, 'is_correct')).toBe(false);
 
-    // Never expose correct_option_id or answer keys anywhere in candidate payloads
-    expect(JSON.stringify(sub)).not.toContain('correct_option');
+    // Never expose correct_option_id, answer keys, per-question correctness, or reviewer PII in candidate payloads
+    const serializedSub = JSON.stringify(sub);
+    expect(serializedSub).not.toContain('correct_option');
+    expect(serializedSub).not.toContain('is_correct');
+    expect(serializedSub).not.toContain('reviewer_id');
+    expect(serializedSub).not.toContain('reviewer_email');
+
     const attemptGet = await api<AttemptPayload>(`/api/v1/attempts/${attemptId}/`, {
       method: 'GET',
       token: candidateToken,
@@ -289,7 +299,11 @@ describe('Candidate Assessment Submission API', () => {
     expect(attemptGet.status).toBe(200);
     expect(attemptGet.data.status).toBe('SUBMITTED');
     expect(attemptGet.data.submission?.id).toBe(sub.id);
-    expect(JSON.stringify(attemptGet.data)).not.toContain('correct_option');
+    const serializedAttempt = JSON.stringify(attemptGet.data);
+    expect(serializedAttempt).not.toContain('correct_option');
+    expect(serializedAttempt).not.toContain('is_correct');
+    expect(serializedAttempt).not.toContain('reviewer_id');
+    expect(serializedAttempt).not.toContain('reviewer_email');
   });
 
   it('2 & 5: rejects duplicate and concurrent submissions and blocks post-submission response mutations', async () => {
@@ -359,8 +373,8 @@ describe('Candidate Assessment Submission API', () => {
       (s) => s.task_id === TASK_1_MCQ_ID,
     );
     expect(mcqSnap?.selected_option_id).toBe('opt-2');
-    expect(mcqSnap?.is_correct).toBe(false);
-    expect(mcqSnap?.score).toBe(0);
+    expect(Object.prototype.hasOwnProperty.call(mcqSnap, 'is_correct')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(mcqSnap, 'score')).toBe(false);
   });
 
   it('3: rejects submitting an expired attempt and transitions status to EXPIRED', async () => {
@@ -427,14 +441,15 @@ describe('Candidate Assessment Submission API', () => {
     expect(store.attempts.get(attemptId)?.status).toBe('IN_PROGRESS');
   });
 
-  it('6: accurately auto-grades MCQ-only assessments and calculates passed boolean', async () => {
+  it('6: accurately auto-grades MCQ-only assessments and discloses scores/passed only after retake window closes', async () => {
     const { assessmentId, task1Id, task2Id } = await createMcqOnlyAssessment(
       'MCQ Auto Grade Verification',
       60,
+      2,
     );
     const candToken = await registerCandidate('mcq-scorer@skilltojob.dev');
 
-    // Attempt 1: 20/50 = 40% (< 60% -> failed)
+    // Attempt 1 (1/2): 20/50 = 40% (< 60%), withheld while retakes remain
     const a1 = await api<AttemptPayload>(`/api/v1/assessments/${assessmentId}/start/`, {
       method: 'POST',
       token: candToken,
@@ -456,13 +471,15 @@ describe('Candidate Assessment Submission API', () => {
     });
     expect(subFail.status).toBe(201);
     expect(subFail.data.status).toBe('AUTO_GRADED');
-    expect(subFail.data.objective_score).toBe(20);
+    expect(subFail.data.results_disclosed).toBe(false);
+    expect(subFail.data.disclosure_status).toBe('WITHHELD_RETAKES_OPEN');
+    expect(subFail.data.objective_score).toBeNull();
     expect(subFail.data.objective_max_points).toBe(50);
-    expect(subFail.data.objective_percentage).toBe(40);
+    expect(subFail.data.objective_percentage).toBeNull();
     expect(subFail.data.requires_manual_evaluation).toBe(false);
-    expect(subFail.data.passed).toBe(false);
+    expect(subFail.data.passed).toBeNull();
 
-    // Attempt 2: 50/50 = 100% (>= 60% -> passed)
+    // Attempt 2 (2/2): 50/50 = 100% (>= 60%) -> retake window closed, both attempts disclosed
     const a2 = await api<AttemptPayload>(`/api/v1/assessments/${assessmentId}/start/`, {
       method: 'POST',
       token: candToken,
@@ -484,10 +501,21 @@ describe('Candidate Assessment Submission API', () => {
     });
     expect(subPass.status).toBe(201);
     expect(subPass.data.status).toBe('AUTO_GRADED');
+    expect(subPass.data.results_disclosed).toBe(true);
+    expect(subPass.data.disclosure_status).toBe('DISCLOSED');
     expect(subPass.data.objective_score).toBe(50);
     expect(subPass.data.objective_percentage).toBe(100);
     expect(subPass.data.passed).toBe(true);
     expect(JSON.stringify(subPass.data)).not.toContain('correct_option');
+
+    const attempt1AfterClose = await api<AttemptPayload>(`/api/v1/attempts/${a1.data.id}/`, {
+      method: 'GET',
+      token: candToken,
+    });
+    expect(attempt1AfterClose.data.submission?.results_disclosed).toBe(true);
+    expect(attempt1AfterClose.data.submission?.objective_score).toBe(20);
+    expect(attempt1AfterClose.data.submission?.objective_percentage).toBe(40);
+    expect(attempt1AfterClose.data.submission?.passed).toBe(false);
   });
 
   it('9: handles missing responses and empty attempts cleanly', async () => {
@@ -510,7 +538,7 @@ describe('Candidate Assessment Submission API', () => {
     expect(emptySubmit.status).toBe(201);
     expect(emptySubmit.data.answered_tasks).toBe(0);
     expect(emptySubmit.data.total_tasks).toBe(3);
-    expect(emptySubmit.data.objective_score).toBe(0);
+    expect(emptySubmit.data.objective_score).toBeNull();
     expect(emptySubmit.data.objective_max_points).toBe(20);
     expect(emptySubmit.data.pending_manual_tasks).toBe(2);
     expect(emptySubmit.data.passed).toBeNull();
@@ -536,7 +564,7 @@ describe('Candidate Assessment Submission API', () => {
     });
     expect(partialSubmit.status).toBe(201);
     expect(partialSubmit.data.answered_tasks).toBe(1);
-    expect(partialSubmit.data.objective_score).toBe(20);
+    expect(partialSubmit.data.objective_score).toBeNull();
     expect(partialSubmit.data.passed).toBeNull();
 
     // Zero-task assessment edge case

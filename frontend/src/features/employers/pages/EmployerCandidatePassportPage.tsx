@@ -19,12 +19,21 @@ export function EmployerCandidatePassportPage() {
   const location = useLocation();
   const routeState = location.state as { fromPath?: string; fromSearch?: string } | null;
   const cameFromShortlist = routeState?.fromPath === '/employer/shortlist';
-  const baseReturnPath = cameFromShortlist ? '/employer/shortlist' : '/employer/talent';
+  const cameFromAdminEmployers = routeState?.fromPath === '/admin/employers';
+  const baseReturnPath = cameFromShortlist
+    ? '/employer/shortlist'
+    : cameFromAdminEmployers
+      ? '/admin/employers'
+      : '/employer/talent';
   const backToReturnPath =
     typeof routeState?.fromSearch === 'string' && routeState.fromSearch.startsWith('?')
       ? `${baseReturnPath}${routeState.fromSearch}`
       : baseReturnPath;
-  const backLabel = cameFromShortlist ? '← Back to Shortlist' : '← Back to Talent Discovery';
+  const backLabel = cameFromShortlist
+    ? '← Back to Shortlist'
+    : cameFromAdminEmployers
+      ? '← Back to Employer Oversight'
+      : '← Back to Talent Discovery';
 
   const [reloadTick, setReloadTick] = useState(0);
   const requestKey = `${candidateId ?? ''}:${reloadTick}`;
@@ -143,7 +152,11 @@ export function EmployerCandidatePassportPage() {
             to={backToReturnPath}
             className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-accent-bright"
           >
-            {cameFromShortlist ? '← Return to Shortlist' : '← Return to Talent Discovery'}
+            {cameFromShortlist
+              ? '← Return to Shortlist'
+              : cameFromAdminEmployers
+                ? '← Return to Employer Oversight'
+                : '← Return to Talent Discovery'}
           </Link>
         </div>
       </Card>
@@ -176,7 +189,11 @@ export function EmployerCandidatePassportPage() {
               to={backToReturnPath}
               className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition hover:border-line-strong hover:bg-surface-hover"
             >
-              {cameFromShortlist ? 'Back to Shortlist' : 'Back to Search'}
+              {cameFromShortlist
+                ? 'Back to Shortlist'
+                : cameFromAdminEmployers
+                  ? 'Back to Employers'
+                  : 'Back to Search'}
             </Link>
           </div>
         </div>

@@ -4,10 +4,11 @@ import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import { getSkillsSummary, getTaskCriteria, paginate, serializeCriterion } from './assessments.ts';
 import {
+  calculatePercentage,
+  hasMetPassingThreshold,
   nowIso,
-  recordVerifiedSkillEvidence,
+  reconcileAssessmentEvidence,
   store,
-  verifyMatchingCandidateSkills,
   type CriterionEvaluationScore,
   type SubmissionEvaluationRecord,
   type SubmissionRecord,
@@ -488,13 +489,12 @@ evaluationsRouter.post(
 
       const finalScore = submission.objective_score + totalManualScore;
       const finalPercentage =
-        submission.total_max_points > 0
-          ? Number(((finalScore / submission.total_max_points) * 100).toFixed(2))
-          : 0;
-      const passed =
-        submission.total_max_points > 0
-          ? finalScore * 100 >= submission.passing_score * submission.total_max_points
-          : false;
+        calculatePercentage(finalScore, submission.total_max_points) ?? 0;
+      const passed = hasMetPassingThreshold(
+        finalScore,
+        submission.total_max_points,
+        submission.passing_score,
+      );
 
       const ts = nowIso();
       const reviewer = req.user!;
@@ -510,16 +510,11 @@ evaluationsRouter.post(
       submission.overall_feedback = overallFeedback;
       submission.updated_at = ts;
 
-      let verifiedSkillIds: string[] = [];
-      let unmatchedAssessmentSkillIds: string[] = [];
-
-      if (passed) {
-        const capturedSkillIds = submission.assessment_skill_ids;
-        recordVerifiedSkillEvidence(submission, assessment, 'ADMIN_EVALUATED', ts);
-        const result = verifyMatchingCandidateSkills(candidate.id, capturedSkillIds, ts);
-        verifiedSkillIds = result.verifiedSkillIds;
-        unmatchedAssessmentSkillIds = result.unmatchedSkillIds;
-      }
+      const reconcileOutcome = reconcileAssessmentEvidence(candidate.id, assessment.id, ts);
+      const verifiedSkillIds =
+        passed && reconcileOutcome.finalized ? reconcileOutcome.verifiedSkillIds : [];
+      const unmatchedAssessmentSkillIds =
+        passed && reconcileOutcome.finalized ? reconcileOutcome.unmatchedSkillIds : [];
 
       const evaluation: SubmissionEvaluationRecord = {
         id: randomUUID(),

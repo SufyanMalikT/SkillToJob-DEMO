@@ -402,9 +402,19 @@ export function AdminDashboardPage() {
                       return (
                         <div
                           key={role}
-                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm"
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm"
                         >
-                          <span className="font-medium text-ink-primary">{label}</span>
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-medium text-ink-primary">{label}</span>
+                            {role === 'EMPLOYER' && (
+                              <Link
+                                to="/admin/employers"
+                                className="font-mono text-[11px] font-semibold text-accent-bright hover:underline"
+                              >
+                                Oversight &rarr;
+                              </Link>
+                            )}
+                          </div>
                           <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
                             <span className="font-semibold text-ink-primary">
                               {counts.total} total
@@ -494,8 +504,16 @@ export function AdminDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                      <span className="font-medium text-ink-primary">Attempt Progress</span>
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-medium text-ink-primary">Attempt Progress</span>
+                        <Link
+                          to="/admin/attempts"
+                          className="font-mono text-[11px] font-semibold text-accent-bright hover:underline"
+                        >
+                          Monitor &rarr;
+                        </Link>
+                      </div>
                       <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
                         <span className="text-sky-300">
                           {overview.assessments.attempts_by_status.IN_PROGRESS} in progress

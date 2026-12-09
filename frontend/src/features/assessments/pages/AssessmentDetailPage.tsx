@@ -6,7 +6,7 @@ import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { AuthApiError } from '../../auth/authApi';
 import { getCandidateAssessment, startAssessmentAttempt } from '../assessmentsApi';
-import { DifficultyBadge, TaskTypeBadge } from '../components/AssessmentBadges';
+import { DifficultyBadge } from '../components/AssessmentBadges';
 import type { CandidateAssessmentDetail } from '../types';
 
 export function AssessmentDetailPage() {
@@ -160,7 +160,7 @@ export function AssessmentDetailPage() {
           <div>
             <p className="font-mono text-[11px] text-ink-muted uppercase">Tasks</p>
             <p className="mt-1 text-base font-semibold text-ink-primary">
-              {assessment.tasks.length}
+              {assessment.task_count}
             </p>
           </div>
           <div>
@@ -226,57 +226,14 @@ export function AssessmentDetailPage() {
 
       <Card className="p-6">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-ink-primary">
-            Tasks &amp; Evaluation Criteria
-          </h2>
-          <Badge variant="neutral">{assessment.tasks.length} total</Badge>
+          <h2 className="text-base font-semibold text-ink-primary">Assessment Structure</h2>
+          <Badge variant="neutral">{assessment.task_count} total tasks</Badge>
         </div>
-
-        <ol className="mt-4 space-y-4">
-          {assessment.tasks.map((task) => (
-            <li
-              key={task.id}
-              className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono text-xs font-semibold text-accent-bright">
-                    Task {task.order}
-                  </span>
-                  <h3 className="text-sm font-semibold text-ink-primary">{task.title}</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <TaskTypeBadge taskType={task.task_type} />
-                  <Badge variant="neutral">{task.points} pts</Badge>
-                </div>
-              </div>
-
-              {task.criteria.length > 0 && (
-                <div className="mt-3 border-t border-line-subtle pt-3">
-                  <p className="font-mono text-[11px] text-ink-muted uppercase">
-                    Evaluation Rubric
-                  </p>
-                  <ul className="mt-1.5 space-y-1">
-                    {task.criteria.map((criterion) => (
-                      <li
-                        key={criterion.id}
-                        className="flex items-start justify-between gap-3 text-xs text-ink-secondary"
-                      >
-                        <span>
-                          <span className="font-medium text-ink-primary">{criterion.title}</span>
-                          {criterion.description ? ` — ${criterion.description}` : ''}
-                        </span>
-                        <span className="shrink-0 font-mono text-ink-muted">
-                          {criterion.max_points} pts
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
+        <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+          This assessment contains {assessment.task_count} standardized task
+          {assessment.task_count === 1 ? '' : 's'}. Task prompts, response options, and evaluation
+          criteria are unlocked only after you start an active timed attempt.
+        </p>
       </Card>
     </div>
   );

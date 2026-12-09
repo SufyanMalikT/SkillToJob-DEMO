@@ -3,7 +3,9 @@ import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
+  expireStaleAttempts,
   nowIso,
+  reconcileAllCandidateAssessments,
   store,
   type AssessmentDifficulty,
   type AvailabilityStatus,
@@ -111,6 +113,7 @@ function parsePaginationParams(
 }
 
 function buildVerifiedSkillsSummary(candidateId: string) {
+  reconcileAllCandidateAssessments(candidateId);
   const candidateEvidence: SkillEvidenceRecord[] = [];
   const evidenceBySkillId = new Map<string, SkillEvidenceRecord[]>();
 
@@ -185,6 +188,7 @@ export function buildEmployerCandidatePassport(
   user: UserRecord,
   profile: CandidateProfileRecord,
 ) {
+  reconcileAllCandidateAssessments(user.id);
   // 1. Gather all self-reported skills
   const candidateSkillBySkillId = new Map<string, CandidateSkillRecord>();
   const allCandidateSkills: CandidateSkillRecord[] = [];
@@ -364,6 +368,7 @@ employerRouter.use(requireAuth, requireRole('EMPLOYER', 'ADMIN'));
  * Excludes inactive candidates and candidates with PRIVATE visibility.
  */
 employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) => {
+  expireStaleAttempts();
   const query = req.query;
 
   // 1. Keyword search (name, headline, bio, location)
@@ -631,6 +636,7 @@ employerRouter.get(
   '/shortlist/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
+    expireStaleAttempts();
     const pagination = parsePaginationParams(req.query, res);
     if (!pagination) {
       return;

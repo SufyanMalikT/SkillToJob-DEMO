@@ -1,8 +1,9 @@
 import bcrypt from 'bcryptjs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
+import { getAuthConfig } from './config.ts';
 import {
   findUserByEmail,
   getOrCreateCandidateProfile,
@@ -12,15 +13,16 @@ import {
   type UserRole,
 } from './store.ts';
 
-const JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
-const ACCESS_MINUTES = Number(process.env.JWT_ACCESS_TOKEN_MINUTES || 15);
-const REFRESH_DAYS = Number(process.env.JWT_REFRESH_TOKEN_DAYS || 7);
-
-interface JwtPayload {
+export interface JwtPayload {
   user_id: string;
   token_type: 'access' | 'refresh';
   jti: string;
   token_version: number;
+  sub?: string;
+  iss?: string;
+  aud?: string;
+  iat?: number;
+  exp?: number;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -39,6 +41,49 @@ export function serializeUser(user: UserRecord) {
   };
 }
 
+export function parseAndValidateJwtPayload(raw: unknown): JwtPayload | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const payload = raw as Record<string, unknown>;
+
+  if (typeof payload.user_id !== 'string' || payload.user_id.trim() === '') {
+    return null;
+  }
+  if (typeof payload.jti !== 'string' || payload.jti.trim() === '') {
+    return null;
+  }
+  if (payload.token_type !== 'access' && payload.token_type !== 'refresh') {
+    return null;
+  }
+  if (
+    typeof payload.token_version !== 'number' ||
+    !Number.isInteger(payload.token_version) ||
+    payload.token_version < 0
+  ) {
+    return null;
+  }
+  if (
+    typeof payload.sub !== 'string' ||
+    payload.sub.trim() === '' ||
+    payload.sub !== payload.user_id
+  ) {
+    return null;
+  }
+
+  return {
+    user_id: payload.user_id.trim(),
+    token_type: payload.token_type,
+    jti: payload.jti.trim(),
+    token_version: payload.token_version,
+    sub: payload.sub.trim(),
+    iss: typeof payload.iss === 'string' ? payload.iss : undefined,
+    aud: typeof payload.aud === 'string' ? payload.aud : undefined,
+    iat: typeof payload.iat === 'number' ? payload.iat : undefined,
+    exp: typeof payload.exp === 'number' ? payload.exp : undefined,
+  };
+}
+
 function isTokenVersionValid(decoded: JwtPayload, user: UserRecord): boolean {
   return (
     typeof decoded.token_version === 'number' &&
@@ -47,7 +92,34 @@ function isTokenVersionValid(decoded: JwtPayload, user: UserRecord): boolean {
   );
 }
 
-function issueTokens(user: UserRecord) {
+export function verifyAuthToken(
+  token: string,
+  expectedType?: 'access' | 'refresh',
+): { success: true; payload: JwtPayload } | { success: false; reason: 'malformed' | 'wrong_type' | 'invalid_or_expired' } {
+  const config = getAuthConfig();
+  let decodedRaw: unknown;
+  try {
+    decodedRaw = jwt.verify(token, config.jwtSecret, {
+      algorithms: ['HS256'],
+      issuer: config.jwtIssuer,
+      audience: config.jwtAudience,
+    });
+  } catch {
+    return { success: false, reason: 'invalid_or_expired' };
+  }
+
+  const payload = parseAndValidateJwtPayload(decodedRaw);
+  if (!payload) {
+    return { success: false, reason: 'malformed' };
+  }
+  if (expectedType && payload.token_type !== expectedType) {
+    return { success: false, reason: 'wrong_type' };
+  }
+  return { success: true, payload };
+}
+
+export function issueTokens(user: UserRecord) {
+  const config = getAuthConfig();
   const access = jwt.sign(
     {
       user_id: user.id,
@@ -55,8 +127,14 @@ function issueTokens(user: UserRecord) {
       jti: randomUUID(),
       token_version: user.token_version,
     } satisfies JwtPayload,
-    JWT_SECRET,
-    { expiresIn: `${ACCESS_MINUTES}m` },
+    config.jwtSecret,
+    {
+      algorithm: 'HS256',
+      issuer: config.jwtIssuer,
+      audience: config.jwtAudience,
+      subject: user.id,
+      expiresIn: `${config.jwtAccessMinutes}m`,
+    },
   );
   const refresh = jwt.sign(
     {
@@ -65,8 +143,14 @@ function issueTokens(user: UserRecord) {
       jti: randomUUID(),
       token_version: user.token_version,
     } satisfies JwtPayload,
-    JWT_SECRET,
-    { expiresIn: `${REFRESH_DAYS}d` },
+    config.jwtSecret,
+    {
+      algorithm: 'HS256',
+      issuer: config.jwtIssuer,
+      audience: config.jwtAudience,
+      subject: user.id,
+      expiresIn: `${config.jwtRefreshDays}d`,
+    },
   );
   return { access, refresh };
 }
@@ -79,26 +163,29 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
-    if (decoded.token_type !== 'access') {
-      res.status(401).json({ detail: 'Given token not valid for any token type.' });
-      return;
-    }
-    const user = store.users.get(decoded.user_id);
-    if (!user || !user.is_active) {
-      res.status(401).json({ detail: 'User not found or inactive.' });
-      return;
-    }
-    if (!isTokenVersionValid(decoded, user)) {
-      res.status(401).json({ detail: 'Given token not valid for any token type.' });
-      return;
-    }
-    req.user = user;
-    next();
-  } catch {
+  if (!token) {
     res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
   }
+
+  const result = verifyAuthToken(token, 'access');
+  if (!result.success) {
+    res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
+  }
+
+  const decoded = result.payload;
+  const user = store.users.get(decoded.user_id);
+  if (!user || !user.is_active) {
+    res.status(401).json({ detail: 'User not found or inactive.' });
+    return;
+  }
+  if (!isTokenVersionValid(decoded, user)) {
+    res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
+  }
+  req.user = user;
+  next();
 }
 
 export function requireRole(...roles: UserRole[]) {
@@ -235,28 +322,29 @@ authRouter.post('/refresh/', (req: Request, res: Response) => {
     return;
   }
 
-  try {
-    const decoded = jwt.verify(refresh, JWT_SECRET) as JwtPayload;
-    if (decoded.token_type !== 'refresh') {
-      res.status(401).json({ detail: 'Token has wrong type.' });
-      return;
-    }
-    const user = store.users.get(decoded.user_id);
-    if (!user || !user.is_active) {
-      store.blacklistedRefreshTokens.add(refresh);
-      res.status(401).json({ detail: 'User not found or inactive.' });
-      return;
-    }
-    if (!isTokenVersionValid(decoded, user)) {
-      store.blacklistedRefreshTokens.add(refresh);
-      res.status(401).json({ detail: 'Token is no longer valid.' });
-      return;
-    }
-    store.blacklistedRefreshTokens.add(refresh);
-    res.status(200).json(issueTokens(user));
-  } catch {
+  const result = verifyAuthToken(refresh);
+  if (!result.success) {
     res.status(401).json({ detail: 'Token is invalid or expired.' });
+    return;
   }
+  const decoded = result.payload;
+  if (decoded.token_type !== 'refresh') {
+    res.status(401).json({ detail: 'Token has wrong type.' });
+    return;
+  }
+  const user = store.users.get(decoded.user_id);
+  if (!user || !user.is_active) {
+    store.blacklistedRefreshTokens.add(refresh);
+    res.status(401).json({ detail: 'User not found or inactive.' });
+    return;
+  }
+  if (!isTokenVersionValid(decoded, user)) {
+    store.blacklistedRefreshTokens.add(refresh);
+    res.status(401).json({ detail: 'Token is no longer valid.' });
+    return;
+  }
+  store.blacklistedRefreshTokens.add(refresh);
+  res.status(200).json(issueTokens(user));
 });
 
 authRouter.post('/logout/', requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -267,17 +355,17 @@ authRouter.post('/logout/', requireAuth, (req: AuthenticatedRequest, res: Respon
     return;
   }
 
-  try {
-    const decoded = jwt.verify(refresh, JWT_SECRET) as JwtPayload;
-    if (decoded.token_type !== 'refresh' || store.blacklistedRefreshTokens.has(refresh)) {
-      res.status(400).json({ refresh: ['Token is invalid or expired.'] });
-      return;
-    }
-    store.blacklistedRefreshTokens.add(refresh);
-    res.status(200).json({ detail: 'Successfully logged out.' });
-  } catch {
+  const result = verifyAuthToken(refresh);
+  if (
+    !result.success ||
+    result.payload.token_type !== 'refresh' ||
+    store.blacklistedRefreshTokens.has(refresh)
+  ) {
     res.status(400).json({ refresh: ['Token is invalid or expired.'] });
+    return;
   }
+  store.blacklistedRefreshTokens.add(refresh);
+  res.status(200).json({ detail: 'Successfully logged out.' });
 });
 
 authRouter.get('/me/', requireAuth, (req: AuthenticatedRequest, res: Response) => {

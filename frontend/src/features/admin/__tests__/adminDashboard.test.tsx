@@ -181,6 +181,10 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
     expect(within(platformSection).getByText('18')).toBeInTheDocument();
     expect(within(platformSection).getByText('30 total')).toBeInTheDocument();
     expect(within(platformSection).getByText('9 total')).toBeInTheDocument();
+    expect(within(platformSection).getByRole('link', { name: /Oversight/i })).toHaveAttribute(
+      'href',
+      '/admin/employers',
+    );
 
     // Assessment Overview
     const assessmentSection = screen.getByRole('region', { name: /Assessment Overview/i });
@@ -188,6 +192,10 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
     expect(within(assessmentSection).getByText('24')).toBeInTheDocument();
     expect(within(assessmentSection).getByText('77')).toBeInTheDocument();
     expect(within(assessmentSection).getByText('56 tasks')).toBeInTheDocument();
+    expect(within(assessmentSection).getByRole('link', { name: /Monitor/i })).toHaveAttribute(
+      'href',
+      '/admin/attempts',
+    );
 
     // Recent Activity
     const activitySection = screen.getByRole('region', { name: /Recent Activity/i });
@@ -212,9 +220,17 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
     expect(
       within(main).getAllByRole('link', { name: /Manage Users/i })[0],
     ).toHaveAttribute('href', '/admin/users');
+    expect(within(main).getByRole('link', { name: 'Employers' })).toHaveAttribute(
+      'href',
+      '/admin/employers',
+    );
     expect(
       within(main).getAllByRole('link', { name: /Manage Assessments/i })[0],
     ).toHaveAttribute('href', '/admin/assessments');
+    expect(within(main).getByRole('link', { name: 'Assessment Attempts' })).toHaveAttribute(
+      'href',
+      '/admin/attempts',
+    );
     expect(within(main).getByRole('link', { name: 'Manage Skill Catalog' })).toHaveAttribute(
       'href',
       '/admin/skills',
@@ -351,7 +367,7 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
     expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
   });
 
-  it('7. includes Manage Users link in ADMIN desktop sidebar and mobile menu', async () => {
+  it('7. includes Manage Users, Employers, and Assessment Attempts links in ADMIN desktop sidebar and mobile menu', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
@@ -367,6 +383,14 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
       'href',
       '/admin/users',
     );
+    expect(within(desktopNav).getByRole('link', { name: 'Employers' })).toHaveAttribute(
+      'href',
+      '/admin/employers',
+    );
+    expect(within(desktopNav).getByRole('link', { name: 'Assessment Attempts' })).toHaveAttribute(
+      'href',
+      '/admin/attempts',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Menu' }));
     const mobileNav = await screen.findByRole('navigation', {
@@ -376,9 +400,17 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
       'href',
       '/admin/users',
     );
+    expect(within(mobileNav).getByRole('link', { name: 'Employers' })).toHaveAttribute(
+      'href',
+      '/admin/employers',
+    );
+    expect(within(mobileNav).getByRole('link', { name: 'Assessment Attempts' })).toHaveAttribute(
+      'href',
+      '/admin/attempts',
+    );
   });
 
-  it('8. hides Manage Users link from CANDIDATE and EMPLOYER navigation', async () => {
+  it('8. hides Manage Users, Employers, and Assessment Attempts links from CANDIDATE and EMPLOYER navigation', async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).endsWith('/v1/auth/me/')) return jsonResponse(employerUser);
       return jsonResponse({ detail: 'Not found' }, 404);
@@ -394,5 +426,9 @@ describe('Admin Overview Dashboard & Navigation (Phase 4.6.3.3)', () => {
 
     const empNav = await screen.findByRole('navigation', { name: 'Workspace navigation' });
     expect(within(empNav).queryByRole('link', { name: 'Manage Users' })).not.toBeInTheDocument();
+    expect(within(empNav).queryByRole('link', { name: 'Employers' })).not.toBeInTheDocument();
+    expect(
+      within(empNav).queryByRole('link', { name: 'Assessment Attempts' }),
+    ).not.toBeInTheDocument();
   });
 });

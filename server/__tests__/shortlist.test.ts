@@ -553,7 +553,7 @@ describe('Employer Shortlisting API', () => {
         skill_ids: [SKILL_TYPESCRIPT],
         difficulty: 'INTERMEDIATE',
         duration_minutes: 15,
-        max_attempts: 2,
+        max_attempts: 1,
         passing_score: 70,
       }),
     });

@@ -382,7 +382,12 @@ describe('Admin Evaluation & Skill Verification API', () => {
     );
     expect(submit2.status).toBe(201);
     const submissionId = submit2.data.id;
-    const originalSnapshotJson = JSON.stringify(submit2.data.responses_snapshot);
+    const preEvalAdminDetail = await api<AdminSubmissionDetail>(
+      `/api/v1/admin/submissions/${submissionId}/`,
+      { method: 'GET', token: adminToken },
+    );
+    expect(preEvalAdminDetail.status).toBe(200);
+    const originalSnapshotJson = JSON.stringify(preEvalAdminDetail.data.responses_snapshot);
 
     // Verify TypeScript skill starts unverified
     const skillsBefore = await api<Array<{ skill: { id: string }; is_verified: boolean }>>(
@@ -393,7 +398,7 @@ describe('Admin Evaluation & Skill Verification API', () => {
       false,
     );
 
-    // Evaluate with passing score (42 / 50 = 84% >= 75%)
+    // Evaluate with passing score (42 / 50 = 84% >= 75%) while 2 retakes still remain
     const evalRes = await api<AdminSubmissionDetail>(
       `/api/v1/admin/submissions/${submissionId}/evaluate/`,
       {
@@ -413,11 +418,34 @@ describe('Admin Evaluation & Skill Verification API', () => {
     expect(evalRes.data.passed).toBe(true);
     expect(evalRes.data.evaluation?.overall_feedback).toBe('Strong discriminated union modeling.');
     expect(evalRes.data.evaluation?.reviewer_id).toBe('22222222-2222-4222-8222-222222222203');
-    expect(evalRes.data.verified_skills.map((s) => s.id)).toEqual([SKILL_TYPESCRIPT]);
-    expect(evalRes.data.unmatched_assessment_skills.map((s) => s.id)).toEqual([SKILL_REACT]);
+    // Retake window is still open (1/3 attempts), so skill verification is deferred
+    expect(evalRes.data.verified_skills).toEqual([]);
+    expect(evalRes.data.unmatched_assessment_skills).toEqual([]);
 
     // Submitted snapshot remained identical
     expect(JSON.stringify(evalRes.data.responses_snapshot)).toBe(originalSnapshotJson);
+
+    // Candidate profile skill stays unverified while retakes remain open
+    const skillsWhileRetakesOpen = await api<Array<{ skill: { id: string }; is_verified: boolean }>>(
+      '/api/v1/candidate/skills/',
+      { token: candidateToken },
+    );
+    expect(
+      skillsWhileRetakesOpen.data.find((s) => s.skill.id === SKILL_TYPESCRIPT)?.is_verified,
+    ).toBe(false);
+
+    // Exhaust the remaining 2 attempts so retake window closes
+    for (let i = 0; i < 2; i += 1) {
+      const nextAttempt = await api<{ id: string }>(`/api/v1/assessments/${ASSESSMENT_2_ID}/start/`, {
+        method: 'POST',
+        token: candidateToken,
+      });
+      expect(nextAttempt.status).toBe(201);
+      await api(`/api/v1/attempts/${nextAttempt.data.id}/submit/`, {
+        method: 'POST',
+        token: candidateToken,
+      });
+    }
 
     // Candidate profile skill TypeScript is now verified; React was NOT fabricated
     const skillsAfter = await api<Array<{ skill: { id: string }; is_verified: boolean }>>(
@@ -721,8 +749,10 @@ describe('Admin Evaluation & Skill Verification API', () => {
     const failSubmit = await api<{
       id: string;
       status: string;
+      results_disclosed?: boolean;
+      disclosure_status?: string;
       requires_manual_evaluation: boolean;
-      objective_score: number;
+      objective_score: number | null;
       manual_score: number | null;
       final_score: number | null;
       final_percentage: number | null;
@@ -734,12 +764,14 @@ describe('Admin Evaluation & Skill Verification API', () => {
     });
     expect(failSubmit.status).toBe(201);
     expect(failSubmit.data.status).toBe('AUTO_GRADED');
+    expect(failSubmit.data.results_disclosed).toBe(false);
+    expect(failSubmit.data.disclosure_status).toBe('WITHHELD_RETAKES_OPEN');
     expect(failSubmit.data.requires_manual_evaluation).toBe(false);
-    expect(failSubmit.data.objective_score).toBe(10);
-    expect(failSubmit.data.manual_score).toBe(0);
-    expect(failSubmit.data.final_score).toBe(10);
-    expect(failSubmit.data.final_percentage).toBe(50);
-    expect(failSubmit.data.passed).toBe(false);
+    expect(failSubmit.data.objective_score).toBeNull();
+    expect(failSubmit.data.manual_score).toBeNull();
+    expect(failSubmit.data.final_score).toBeNull();
+    expect(failSubmit.data.final_percentage).toBeNull();
+    expect(failSubmit.data.passed).toBeNull();
     expect(JSON.stringify(failSubmit.data.responses_snapshot)).not.toContain('correct_option');
 
     const skillsAfterFail = await api<
@@ -751,7 +783,7 @@ describe('Admin Evaluation & Skill Verification API', () => {
     expect(tsAfterFail?.updated_at).toBe(initialUpdatedAt);
     expect(skillsAfterFail.data.find((s) => s.skill.id === SKILL_REACT)).toBeUndefined();
 
-    // 2. Passing MCQ-only submission (20 / 20 = 100% >= 70%)
+    // 2. Passing MCQ-only submission (20 / 20 = 100% >= 70%), 1 retake still remaining -> withheld
     const passStart = await api<{ id: string }>(`/api/v1/assessments/${assessmentId}/start/`, {
       method: 'POST',
       token,
@@ -772,8 +804,9 @@ describe('Admin Evaluation & Skill Verification API', () => {
     const passSubmit = await api<{
       id: string;
       status: string;
+      results_disclosed?: boolean;
       requires_manual_evaluation: boolean;
-      objective_score: number;
+      objective_score: number | null;
       manual_score: number | null;
       final_score: number | null;
       final_percentage: number | null;
@@ -785,23 +818,18 @@ describe('Admin Evaluation & Skill Verification API', () => {
     });
     expect(passSubmit.status).toBe(201);
     expect(passSubmit.data.status).toBe('AUTO_GRADED');
-    expect(passSubmit.data.requires_manual_evaluation).toBe(false);
-    expect(passSubmit.data.objective_score).toBe(20);
-    expect(passSubmit.data.manual_score).toBe(0);
-    expect(passSubmit.data.final_score).toBe(20);
-    expect(passSubmit.data.final_percentage).toBe(100);
-    expect(passSubmit.data.passed).toBe(true);
+    expect(passSubmit.data.results_disclosed).toBe(false);
+    expect(passSubmit.data.objective_score).toBeNull();
+    expect(passSubmit.data.final_score).toBeNull();
+    expect(passSubmit.data.passed).toBeNull();
     expect(JSON.stringify(passSubmit.data.responses_snapshot)).not.toContain('correct_option');
 
-    const skillsAfterPass = await api<
+    const skillsWhileRetakesOpen = await api<
       Array<{ skill: { id: string }; proficiency_level: string; is_verified: boolean; updated_at: string }>
     >('/api/v1/candidate/skills/', { token });
-    expect(skillsAfterPass.status).toBe(200);
-    const tsAfterPass = skillsAfterPass.data.find((s) => s.skill.id === SKILL_TYPESCRIPT);
-    expect(tsAfterPass?.is_verified).toBe(true);
-    expect(tsAfterPass?.proficiency_level).toBe('INTERMEDIATE');
-    const verifiedAt = tsAfterPass?.updated_at;
-    expect(skillsAfterPass.data.find((s) => s.skill.id === SKILL_REACT)).toBeUndefined();
+    expect(skillsWhileRetakesOpen.data.find((s) => s.skill.id === SKILL_TYPESCRIPT)?.is_verified).toBe(
+      false,
+    );
 
     // Duplicate submit is rejected and manual evaluation endpoint rejects AUTO_GRADED submissions
     const dupSubmit = await api(`/api/v1/attempts/${passStart.data.id}/submit/`, {
@@ -820,7 +848,7 @@ describe('Admin Evaluation & Skill Verification API', () => {
     );
     expect(manualEvalAttempt.status).toBe(400);
 
-    // Passing a second time does not churn already-verified skill timestamps or fabricate React
+    // 3. Final attempt (3/3): retake window closes -> disclosed and TypeScript verified, React NOT fabricated
     const repeatStart = await api<{ id: string }>(`/api/v1/assessments/${assessmentId}/start/`, {
       method: 'POST',
       token,
@@ -836,16 +864,36 @@ describe('Admin Evaluation & Skill Verification API', () => {
       token,
       body: JSON.stringify({ task_id: mcqTask2, selected_option_id: 'x' }),
     });
-    const repeatSubmit = await api<{ id: string; passed: boolean }>(
-      `/api/v1/attempts/${repeatStart.data.id}/submit/`,
-      {
-        method: 'POST',
-        token,
-      },
-    );
+    const repeatSubmit = await api<{
+      id: string;
+      results_disclosed?: boolean;
+      objective_score: number | null;
+      manual_score: number | null;
+      final_score: number | null;
+      final_percentage: number | null;
+      passed: boolean | null;
+    }>(`/api/v1/attempts/${repeatStart.data.id}/submit/`, {
+      method: 'POST',
+      token,
+    });
     expect(repeatSubmit.status).toBe(201);
+    expect(repeatSubmit.data.results_disclosed).toBe(true);
+    expect(repeatSubmit.data.objective_score).toBe(20);
+    expect(repeatSubmit.data.manual_score).toBe(0);
+    expect(repeatSubmit.data.final_score).toBe(20);
+    expect(repeatSubmit.data.final_percentage).toBe(100);
     expect(repeatSubmit.data.passed).toBe(true);
 
+    const skillsAfterPass = await api<
+      Array<{ skill: { id: string }; proficiency_level: string; is_verified: boolean; updated_at: string }>
+    >('/api/v1/candidate/skills/', { token });
+    const tsAfterPass = skillsAfterPass.data.find((s) => s.skill.id === SKILL_TYPESCRIPT);
+    expect(tsAfterPass?.is_verified).toBe(true);
+    expect(tsAfterPass?.proficiency_level).toBe('INTERMEDIATE');
+    const verifiedAt = tsAfterPass?.updated_at;
+    expect(skillsAfterPass.data.find((s) => s.skill.id === SKILL_REACT)).toBeUndefined();
+
+    // Repeated reads do not churn already-verified skill timestamps
     const skillsAfterRepeat = await api<
       Array<{ skill: { id: string }; is_verified: boolean; updated_at: string }>
     >('/api/v1/candidate/skills/', { token });

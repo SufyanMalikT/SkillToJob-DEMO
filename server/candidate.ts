@@ -6,6 +6,7 @@ import {
   getOrCreateCandidateProfile,
   hasVerifiedSkillEvidence,
   nowIso,
+  reconcileAllCandidateAssessments,
   store,
   type AvailabilityStatus,
   type CandidateProfileRecord,
@@ -368,6 +369,7 @@ candidateRouter.delete('/experiences/:id/', (req: AuthenticatedRequest, res: Res
 
 // Candidate Skills
 candidateRouter.get('/skills/', (req: AuthenticatedRequest, res: Response) => {
+  reconcileAllCandidateAssessments(req.user!.id);
   const profile = getOrCreateCandidateProfile(req.user!.id);
   const items = Array.from(store.candidateSkills.values())
     .filter((item) => item.candidateProfileId === profile.id)
@@ -376,6 +378,7 @@ candidateRouter.get('/skills/', (req: AuthenticatedRequest, res: Response) => {
 });
 
 candidateRouter.post('/skills/', (req: AuthenticatedRequest, res: Response) => {
+  reconcileAllCandidateAssessments(req.user!.id);
   const profile = getOrCreateCandidateProfile(req.user!.id);
   const body = (req.body ?? {}) as Record<string, unknown>;
 

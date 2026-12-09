@@ -1,4 +1,9 @@
-import type { AssessmentDifficulty, SkillSummary, SubmissionStatus } from '../assessments/types';
+import type {
+  AssessmentDifficulty,
+  ResultDisclosureStatus,
+  SkillSummary,
+  SubmissionStatus,
+} from '../assessments/types';
 import type { AvailabilityStatus, ProfileVisibility, SkillProficiency } from '../candidate/types';
 
 export type EvidenceVerificationSource = 'AUTO_GRADED' | 'ADMIN_EVALUATED';
@@ -85,6 +90,12 @@ export interface PassportHistoryItem {
   assessment_title: string;
   attempt_number: number;
   status: SubmissionStatus;
+  results_disclosed?: boolean;
+  disclosure_status?: ResultDisclosureStatus;
+  retake_window_closed?: boolean;
+  attempts_used?: number;
+  max_attempts?: number;
+  attempts_remaining?: number;
   submitted_at: string;
   reviewed_at: string | null;
   final_score: number | null;

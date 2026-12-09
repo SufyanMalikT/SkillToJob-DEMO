@@ -214,6 +214,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
     skillIds: string[];
     passingScore?: number;
     difficulty?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
+    maxAttempts?: number;
   }): Promise<{ assessmentId: string; taskId: string; criterionId: string }> {
     const created = await api<{ id: string }>('/api/v1/admin/assessments/', {
       method: 'POST',
@@ -224,7 +225,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
         instructions: 'Write a detailed technical explanation.',
         difficulty: params.difficulty ?? 'ADVANCED',
         duration_minutes: 30,
-        max_attempts: 4,
+        max_attempts: params.maxAttempts ?? 2,
         passing_score: params.passingScore ?? 70,
         skill_ids: params.skillIds,
       }),
@@ -331,6 +332,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
     const mcq = await createMcqAssessment({
       title: 'Isolation MCQ Check',
       skillIds: [SKILL_PYTHON],
+      maxAttempts: 1,
     });
     await takeAndSubmitMcq(candB.token, mcq.assessmentId, mcq.taskId, 'correct');
 
@@ -362,6 +364,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
       skillIds: [SKILL_TYPESCRIPT, SKILL_REACT],
       passingScore: 70,
       difficulty: 'BEGINNER',
+      maxAttempts: 2,
     });
 
     // Candidate only self-reports TypeScript; omits React
@@ -375,7 +378,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
       }),
     });
 
-    // Failing MCQ creates zero evidence
+    // Attempt 1 (1/2, fail) creates zero evidence and withholds pass/fail while retakes remain
     const failSub = await takeAndSubmitMcq(token, mcq.assessmentId, mcq.taskId, 'wrong');
     const afterFail = await api<CandidatePassportResponse>('/api/v1/candidate/passport/', {
       token,
@@ -387,9 +390,9 @@ describe('Candidate Skill Evidence & Passport API', () => {
     expect(afterFail.data.summary.passed_assessments_count).toBe(0);
     expect(afterFail.data.assessment_history.length).toBe(1);
     expect(afterFail.data.assessment_history[0]?.submission_id).toBe(failSub.id);
-    expect(afterFail.data.assessment_history[0]?.passed).toBe(false);
+    expect(afterFail.data.assessment_history[0]?.passed).toBeNull();
 
-    // Passing MCQ creates evidence for BOTH TypeScript and React without creating a fake React CandidateSkillRecord
+    // Attempt 2 (2/2, pass) closes retake window and creates evidence for BOTH TypeScript and React
     const passSub = await takeAndSubmitMcq(token, mcq.assessmentId, mcq.taskId, 'correct');
     const afterPass = await api<CandidatePassportResponse>('/api/v1/candidate/passport/', {
       token,
@@ -471,7 +474,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
     expect(pendingPassport.data.assessment_history[0]?.status).toBe('PENDING_EVALUATION');
     expect(pendingPassport.data.assessment_history[0]?.passed).toBeNull();
 
-    // Failing manual evaluation (20 / 50 = 40% < 70%) creates NO evidence
+    // Failing manual evaluation (20 / 50 = 40% < 70%) creates NO evidence (and stays withheld while retake 2/2 remains)
     const failEval = await api(`/api/v1/admin/submissions/${sub1.data.id}/evaluate/`, {
       method: 'POST',
       token: adminToken,
@@ -488,7 +491,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
     expect(failedPassport.data.verified_skills).toEqual([]);
     expect(failedPassport.data.summary.pending_evaluations_count).toBe(0);
     expect(failedPassport.data.summary.passed_assessments_count).toBe(0);
-    expect(failedPassport.data.assessment_history[0]?.passed).toBe(false);
+    expect(failedPassport.data.assessment_history[0]?.passed).toBeNull();
 
     // Passing manual evaluation (45 / 50 = 90% >= 70%) creates ADMIN_EVALUATED evidence
     const start2 = await api<{ id: string }>(`/api/v1/assessments/${manual.assessmentId}/start/`, {
@@ -554,18 +557,24 @@ describe('Candidate Skill Evidence & Passport API', () => {
       skillIds: [SKILL_TYPESCRIPT],
       passingScore: 70,
       difficulty: 'BEGINNER',
+      maxAttempts: 1,
     });
     const a2 = await createMcqAssessment({
       title: 'TypeScript Advanced MCQ',
       skillIds: [SKILL_TYPESCRIPT],
       passingScore: 70,
       difficulty: 'ADVANCED',
+      maxAttempts: 2,
     });
 
     const sub1 = await takeAndSubmitMcq(token, a1.assessmentId, a1.taskId, 'correct');
     // Slight delay ensures distinct ISO timestamps for deterministic newest-first ordering
     await new Promise((resolve) => setTimeout(resolve, 10));
     const sub2 = await takeAndSubmitMcq(token, a2.assessmentId, a2.taskId, 'correct');
+
+    // Failed retake on a2 closes retake window without removing prior passing evidence (sub2)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const failedRetake = await takeAndSubmitMcq(token, a2.assessmentId, a2.taskId, 'wrong');
 
     // Repeated helper calls must not create duplicate evidence
     const storedSub2 = store.submissions.get(sub2.id)!;
@@ -584,10 +593,6 @@ describe('Candidate Skill Evidence & Passport API', () => {
     );
     expect(dupResult1).toEqual([]);
     expect(dupResult2).toEqual([]);
-
-    // Failed retake on a2 must not remove prior passing evidence
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const failedRetake = await takeAndSubmitMcq(token, a2.assessmentId, a2.taskId, 'wrong');
 
     const passport = await api<CandidatePassportResponse>('/api/v1/candidate/passport/', { token });
     expect(passport.status).toBe(200);
@@ -608,6 +613,7 @@ describe('Candidate Skill Evidence & Passport API', () => {
     const mcq = await createMcqAssessment({
       title: 'Python Verification Check',
       skillIds: [SKILL_PYTHON],
+      maxAttempts: 1,
     });
 
     // Add Python initially as BEGINNER

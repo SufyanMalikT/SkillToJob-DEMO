@@ -5,8 +5,9 @@ import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
+import { listAdminAssessments } from '../../assessments/assessmentsApi';
 import { AuthApiError } from '../../auth/authApi';
-import { getAdminAttempt, listAdminAttempts } from '../adminApi';
+import { getAdminAttempt, listAdminAttempts, listAdminUsers } from '../adminApi';
 import type {
   AdminAttemptDetailResponse,
   AdminAttemptsListResponse,
@@ -110,6 +111,10 @@ export function AdminAttemptsPage() {
   const data = settledState?.requestKey === requestKey ? settledState.data : null;
   const loadError = settledState?.requestKey === requestKey ? settledState.error : null;
 
+  // Optional filter dropdown catalogs (best-effort; degrade gracefully)
+  const [catalogAssessments, setCatalogAssessments] = useState<Array<{ id: string; label: string }>>([]);
+  const [catalogCandidates, setCatalogCandidates] = useState<Array<{ id: string; label: string }>>([]);
+
   // Attempt detail modal state
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [detailRetryTick, setDetailRetryTick] = useState(0);
@@ -123,6 +128,45 @@ export function AdminAttemptsPage() {
   const detailLoading = Boolean(detailKey && settledDetail?.key !== detailKey);
   const detailData = detailKey && settledDetail?.key === detailKey ? settledDetail.data : null;
   const detailError = detailKey && settledDetail?.key === detailKey ? settledDetail.error : null;
+
+  useEffect(() => {
+    let active = true;
+
+    const loadFilterCatalogs = async () => {
+      const [assessmentsRes, candidatesRes] = await Promise.allSettled([
+        listAdminAssessments({ page: 1 }),
+        listAdminUsers({ role: 'CANDIDATE', page_size: 100 }),
+      ]);
+
+      if (!active) {
+        return;
+      }
+
+      if (assessmentsRes.status === 'fulfilled' && Array.isArray(assessmentsRes.value?.results)) {
+        setCatalogAssessments(
+          assessmentsRes.value.results.map((item) => ({
+            id: item.id,
+            label: item.title,
+          })),
+        );
+      }
+
+      if (candidatesRes.status === 'fulfilled' && Array.isArray(candidatesRes.value?.results)) {
+        setCatalogCandidates(
+          candidatesRes.value.results.map((item) => ({
+            id: item.id,
+            label: item.full_name,
+          })),
+        );
+      }
+    };
+
+    void loadFilterCatalogs();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -283,7 +327,11 @@ export function AdminAttemptsPage() {
       else next.delete('page');
     }
 
-    setSearchParams(next);
+    if (next.toString() === searchParams.toString()) {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams(next);
+    }
   };
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -296,15 +344,55 @@ export function AdminAttemptsPage() {
 
   const handleClearFilters = () => {
     setSearchInput('');
-    setSearchParams(new URLSearchParams());
+    if (searchParams.toString() === '') {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams(new URLSearchParams());
+    }
   };
 
-  const summary = data?.summary ?? { total: 0, in_progress: 0, submitted: 0, expired: 0 };
-  const attempts = data?.results ?? [];
+  const summary = data?.summary ?? null;
+  const attempts = useMemo(() => data?.results ?? [], [data]);
   const totalPages = data?.total_pages ?? 1;
   const hasActiveFilters = Boolean(
     parsed.search || parsed.status || parsed.assessmentId || parsed.candidateId,
   );
+
+  const assessmentOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of catalogAssessments) {
+      map.set(item.id, item.label);
+    }
+    for (const attempt of attempts) {
+      if (!map.has(attempt.assessment.id)) {
+        map.set(attempt.assessment.id, attempt.assessment.title);
+      }
+    }
+    if (parsed.assessmentId && !map.has(parsed.assessmentId)) {
+      map.set(parsed.assessmentId, `Assessment (${parsed.assessmentId})`);
+    }
+    return Array.from(map.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [catalogAssessments, attempts, parsed.assessmentId]);
+
+  const candidateOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of catalogCandidates) {
+      map.set(item.id, item.label);
+    }
+    for (const attempt of attempts) {
+      if (!map.has(attempt.candidate.id)) {
+        map.set(attempt.candidate.id, attempt.candidate.full_name);
+      }
+    }
+    if (parsed.candidateId && !map.has(parsed.candidateId)) {
+      map.set(parsed.candidateId, `Candidate (${parsed.candidateId})`);
+    }
+    return Array.from(map.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [catalogCandidates, attempts, parsed.candidateId]);
 
   return (
     <div className="space-y-6">
@@ -336,13 +424,13 @@ export function AdminAttemptsPage() {
       </div>
 
       {/* Summary KPI Cards (Authoritative from Backend) */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" aria-label="Assessment attempt summary">
         <Card className="p-4 sm:p-5">
           <span className="block font-mono text-[11px] text-ink-muted uppercase">
             Total Attempts
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-ink-primary tabular-nums">
-            {summary.total}
+            {summary ? summary.total : '—'}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Filtered dataset attempts</p>
         </Card>
@@ -352,7 +440,7 @@ export function AdminAttemptsPage() {
             In Progress
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-sky-300 tabular-nums">
-            {summary.in_progress}
+            {summary ? summary.in_progress : '—'}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Active within timer window</p>
         </Card>
@@ -362,7 +450,7 @@ export function AdminAttemptsPage() {
             Submitted
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-emerald-300 tabular-nums">
-            {summary.submitted}
+            {summary ? summary.submitted : '—'}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Completed and handed in</p>
         </Card>
@@ -372,7 +460,7 @@ export function AdminAttemptsPage() {
             Expired
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-ink-muted tabular-nums">
-            {summary.expired}
+            {summary ? summary.expired : '—'}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Past deadline unsubmitted</p>
         </Card>
@@ -383,14 +471,14 @@ export function AdminAttemptsPage() {
         <form onSubmit={handleSearchSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
             {/* Search Input */}
-            <div className="md:col-span-8">
+            <div className="md:col-span-6">
               <label htmlFor="attempt-search" className={labelClassName}>
                 Search Attempts
               </label>
-              <div className="flex gap-2">
+              <div className="mt-1.5 flex gap-2">
                 <input
                   id="attempt-search"
-                  type="text"
+                  type="search"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search candidate name, email, or assessment title..."
@@ -399,11 +487,22 @@ export function AdminAttemptsPage() {
                 <Button type="submit" variant="secondary" size="sm" className="shrink-0">
                   Search
                 </Button>
+                {(hasActiveFilters || searchInput) && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleClearFilters}
+                    className="shrink-0"
+                  >
+                    Clear
+                  </Button>
+                )}
               </div>
             </div>
 
             {/* Status Filter */}
-            <div className="md:col-span-4">
+            <div className="md:col-span-2">
               <label htmlFor="attempt-status-filter" className={labelClassName}>
                 Attempt Status
               </label>
@@ -416,12 +515,62 @@ export function AdminAttemptsPage() {
                     page: 1,
                   })
                 }
-                className={selectClassName}
+                className={`mt-1.5 ${selectClassName}`}
               >
                 <option value="">All Statuses</option>
                 <option value="IN_PROGRESS">In Progress</option>
                 <option value="SUBMITTED">Submitted</option>
                 <option value="EXPIRED">Expired</option>
+              </select>
+            </div>
+
+            {/* Assessment Filter */}
+            <div className="md:col-span-2">
+              <label htmlFor="attempt-assessment-filter" className={labelClassName}>
+                Assessment
+              </label>
+              <select
+                id="attempt-assessment-filter"
+                value={parsed.assessmentId}
+                onChange={(e) =>
+                  updateQueryParams({
+                    assessment_id: e.target.value,
+                    page: 1,
+                  })
+                }
+                className={`mt-1.5 ${selectClassName}`}
+              >
+                <option value="">All Assessments</option>
+                {assessmentOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Candidate Filter */}
+            <div className="md:col-span-2">
+              <label htmlFor="attempt-candidate-filter" className={labelClassName}>
+                Candidate
+              </label>
+              <select
+                id="attempt-candidate-filter"
+                value={parsed.candidateId}
+                onChange={(e) =>
+                  updateQueryParams({
+                    candidate_id: e.target.value,
+                    page: 1,
+                  })
+                }
+                className={`mt-1.5 ${selectClassName}`}
+              >
+                <option value="">All Candidates</option>
+                {candidateOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -440,12 +589,12 @@ export function AdminAttemptsPage() {
                 )}
                 {parsed.assessmentId && (
                   <span className="font-semibold text-ink-primary">
-                    Assessment ID: {parsed.assessmentId}{' '}
+                    Assessment: {assessmentOptions.find((a) => a.id === parsed.assessmentId)?.label ?? parsed.assessmentId}{' '}
                   </span>
                 )}
                 {parsed.candidateId && (
                   <span className="font-semibold text-ink-primary">
-                    Candidate ID: {parsed.candidateId}{' '}
+                    Candidate: {candidateOptions.find((c) => c.id === parsed.candidateId)?.label ?? parsed.candidateId}{' '}
                   </span>
                 )}
               </span>
@@ -594,7 +743,11 @@ export function AdminAttemptsPage() {
                                 )}
                                 <span className="font-mono text-xs font-semibold tabular-nums text-ink-primary">
                                   {attempt.submission.final_score !== null
-                                    ? `${attempt.submission.final_score} pts`
+                                    ? `${attempt.submission.final_score} pts${
+                                        attempt.submission.final_percentage !== null
+                                          ? ` (${attempt.submission.final_percentage}%)`
+                                          : ''
+                                      }`
                                     : 'Pending'}
                                 </span>
                               </div>
@@ -668,6 +821,11 @@ export function AdminAttemptsPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="attempt-detail-modal-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setSelectedAttemptId(null);
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4 backdrop-blur-xs"
         >
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[var(--radius-panel)] border border-line-strong bg-surface p-6 shadow-[var(--shadow-panel)]">
@@ -839,6 +997,8 @@ export function AdminAttemptsPage() {
                             <span className="mt-1 block font-mono text-base font-semibold text-ink-primary">
                               {detailData.submission.objective_score} /{' '}
                               {detailData.submission.objective_max_points} pts
+                              {detailData.submission.objective_percentage !== null &&
+                                ` (${detailData.submission.objective_percentage}%)`}
                             </span>
                           </div>
 
@@ -849,7 +1009,11 @@ export function AdminAttemptsPage() {
                             <span className="mt-1 block font-mono text-base font-semibold text-ink-primary">
                               {detailData.submission.manual_score !== null
                                 ? `${detailData.submission.manual_score} / ${detailData.submission.manual_max_points} pts`
-                                : 'Pending Evaluation'}
+                                : detailData.submission.requires_manual_evaluation
+                                  ? `Pending (${detailData.submission.pending_manual_tasks} task${
+                                      detailData.submission.pending_manual_tasks === 1 ? '' : 's'
+                                    })`
+                                  : 'Not Required'}
                             </span>
                           </div>
 
@@ -859,7 +1023,11 @@ export function AdminAttemptsPage() {
                             </span>
                             <span className="mt-1 block font-mono text-base font-bold text-emerald-300">
                               {detailData.submission.final_score !== null
-                                ? `${detailData.submission.final_score} / ${detailData.submission.total_max_points} pts (${detailData.submission.final_percentage}%)`
+                                ? `${detailData.submission.final_score} / ${detailData.submission.total_max_points} pts${
+                                    detailData.submission.final_percentage !== null
+                                      ? ` (${detailData.submission.final_percentage}%)`
+                                      : ''
+                                  }`
                                 : 'In Evaluation'}
                             </span>
                           </div>

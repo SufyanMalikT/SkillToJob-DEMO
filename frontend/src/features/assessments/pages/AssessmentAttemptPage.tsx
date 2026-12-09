@@ -7,6 +7,7 @@ import { Skeleton } from '../../../components/ui/Skeleton';
 import { inputClassName, labelClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
 import {
+  getAttemptTasks,
   getCandidateAssessment,
   getCandidateAttempt,
   listCandidateAttempts,
@@ -60,6 +61,7 @@ export function AssessmentAttemptPage() {
 
   const [assessment, setAssessment] = useState<CandidateAssessmentDetail | null>(null);
   const [attempt, setAttempt] = useState<AssessmentAttempt | null>(null);
+  const [tasks, setTasks] = useState<CandidateTask[]>([]);
   const [submission, setSubmission] = useState<AssessmentSubmission | null>(null);
   const [justSubmitted, setJustSubmitted] = useState(false);
   const [activeTaskIndex, setActiveTaskIndex] = useState(0);
@@ -82,7 +84,11 @@ export function AssessmentAttemptPage() {
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
 
   const hydrateAttemptData = useCallback(
-    (loadedAssessment: CandidateAssessmentDetail, loadedAttempt: AssessmentAttempt) => {
+    (
+      loadedAssessment: CandidateAssessmentDetail | null,
+      loadedAttempt: AssessmentAttempt,
+      loadedTasks?: CandidateTask[],
+    ) => {
       setAssessment(loadedAssessment);
       setAttempt(loadedAttempt);
       setSubmission(loadedAttempt.submission ?? null);
@@ -90,8 +96,11 @@ export function AssessmentAttemptPage() {
       const savedMap: Record<string, AttemptResponse> = {};
       const draftsMap: Record<string, LocalTaskDraft> = {};
 
-      for (const task of loadedAssessment.tasks) {
-        draftsMap[task.id] = { response_text: '', selected_option_id: '' };
+      if (loadedTasks) {
+        setTasks(loadedTasks);
+        for (const task of loadedTasks) {
+          draftsMap[task.id] = { response_text: '', selected_option_id: '' };
+        }
       }
       for (const response of loadedAttempt.responses) {
         savedMap[response.task_id] = response;
@@ -125,31 +134,65 @@ export function AssessmentAttemptPage() {
       }
 
       try {
-        const loadedAssessment = await getCandidateAssessment(assessmentId);
+        let loadedAssessment: CandidateAssessmentDetail | null = null;
         let loadedAttempt: AssessmentAttempt | null = null;
 
         if (routeAttemptId) {
           loadedAttempt = await getCandidateAttempt(routeAttemptId);
-        } else if (loadedAssessment.active_attempt_id) {
-          loadedAttempt = await getCandidateAttempt(loadedAssessment.active_attempt_id);
+          try {
+            loadedAssessment = await getCandidateAssessment(assessmentId);
+          } catch (err) {
+            // Archived assessments return 404 on detail endpoint; attempt metadata still allows read-only review.
+            if (!(err instanceof AuthApiError) || err.status !== 404) {
+              throw err;
+            }
+          }
         } else {
-          const attempts = await listCandidateAttempts(assessmentId);
-          loadedAttempt =
-            attempts.find((item) => item.status === 'IN_PROGRESS') ?? attempts[0] ?? null;
+          loadedAssessment = await getCandidateAssessment(assessmentId);
+          if (loadedAssessment.active_attempt_id) {
+            loadedAttempt = await getCandidateAttempt(loadedAssessment.active_attempt_id);
+          } else {
+            const attempts = await listCandidateAttempts(assessmentId);
+            loadedAttempt =
+              attempts.find((item) => item.status === 'IN_PROGRESS') ?? attempts[0] ?? null;
+          }
         }
 
         if (!active) {
           return;
         }
 
-        if (!loadedAttempt || loadedAttempt.assessment !== loadedAssessment.id) {
+        if (!loadedAttempt || loadedAttempt.assessment !== assessmentId) {
           setError('No matching attempt found for this assessment. Start an attempt first.');
           setAssessment(loadedAssessment);
           setAttempt(null);
+          setTasks([]);
           setSubmission(null);
         } else {
+          let loadedTasks: CandidateTask[] = [];
+          const attemptHasTimeLeft =
+            loadedAttempt.status === 'IN_PROGRESS' &&
+            Date.parse(loadedAttempt.expires_at) > Date.now();
+
+          if (attemptHasTimeLeft) {
+            try {
+              loadedTasks = await getAttemptTasks(loadedAttempt.id);
+            } catch (err) {
+              if (err instanceof AuthApiError && (err.status === 403 || err.status === 400)) {
+                loadedAttempt = await getCandidateAttempt(loadedAttempt.id);
+                loadedTasks = [];
+              } else {
+                throw err;
+              }
+            }
+          }
+
+          if (!active) {
+            return;
+          }
+
           setError(null);
-          hydrateAttemptData(loadedAssessment, loadedAttempt);
+          hydrateAttemptData(loadedAssessment, loadedAttempt, loadedTasks);
         }
       } catch (err) {
         if (!active) {
@@ -193,11 +236,8 @@ export function AssessmentAttemptPage() {
   }, [attempt]);
 
   const dirtyTaskIds = useMemo(() => {
-    if (!assessment) {
-      return new Set<string>();
-    }
     const dirty = new Set<string>();
-    for (const task of assessment.tasks) {
+    for (const task of tasks) {
       const draft = draftsByTaskId[task.id] ?? { response_text: '', selected_option_id: '' };
       const saved = savedByTaskId[task.id];
       const savedText = saved?.response_text ?? '';
@@ -207,7 +247,7 @@ export function AssessmentAttemptPage() {
       }
     }
     return dirty;
-  }, [assessment, draftsByTaskId, savedByTaskId]);
+  }, [tasks, draftsByTaskId, savedByTaskId]);
 
   const hasUnsavedChanges = dirtyTaskIds.size > 0;
 
@@ -223,7 +263,6 @@ export function AssessmentAttemptPage() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [attempt, isReadOnly, hasUnsavedChanges]);
 
-  const tasks: CandidateTask[] = assessment?.tasks ?? [];
   const activeTask = tasks[activeTaskIndex] ?? null;
   const activeDraft = activeTask
     ? (draftsByTaskId[activeTask.id] ?? { response_text: '', selected_option_id: '' })
@@ -279,17 +318,12 @@ export function AssessmentAttemptPage() {
         if (
           err.status === 400 &&
           (err.message.toLowerCase().includes('expired') ||
+            err.message.toLowerCase().includes('archived') ||
             err.message.toLowerCase().includes('submitted'))
         ) {
           try {
             const refreshed = await getCandidateAttempt(attempt.id);
-            if (assessment) {
-              hydrateAttemptData(assessment, refreshed);
-            } else {
-              setAttempt(refreshed);
-              setSubmission(refreshed.submission ?? null);
-              setRemainingSeconds(0);
-            }
+            hydrateAttemptData(assessment, refreshed);
           } catch {
             // Keep existing error banner visible if refresh fails
           }
@@ -326,17 +360,15 @@ export function AssessmentAttemptPage() {
             }
           : prev,
       );
-      if (assessment) {
-        const syncedDrafts: Record<string, LocalTaskDraft> = {};
-        for (const task of assessment.tasks) {
-          const saved = savedByTaskId[task.id];
-          syncedDrafts[task.id] = {
-            response_text: saved?.response_text ?? '',
-            selected_option_id: saved?.selected_option_id ?? '',
-          };
-        }
-        setDraftsByTaskId(syncedDrafts);
+      const syncedDrafts: Record<string, LocalTaskDraft> = {};
+      for (const task of tasks) {
+        const saved = savedByTaskId[task.id];
+        syncedDrafts[task.id] = {
+          response_text: saved?.response_text ?? '',
+          selected_option_id: saved?.selected_option_id ?? '',
+        };
       }
+      setDraftsByTaskId(syncedDrafts);
       setRemainingSeconds(0);
       setSubmitDialogOpen(false);
     } catch (err) {
@@ -346,13 +378,7 @@ export function AssessmentAttemptPage() {
         if (err.status === 400) {
           try {
             const refreshed = await getCandidateAttempt(attempt.id);
-            if (assessment) {
-              hydrateAttemptData(assessment, refreshed);
-            } else {
-              setAttempt(refreshed);
-              setSubmission(refreshed.submission ?? null);
-              setRemainingSeconds(0);
-            }
+            hydrateAttemptData(assessment, refreshed);
           } catch {
             // Keep submitError visible if refresh fails
           }
@@ -386,7 +412,7 @@ export function AssessmentAttemptPage() {
     );
   }
 
-  if (error || !assessment || !attempt) {
+  if (error || !attempt) {
     return (
       <div className="space-y-4">
         <Link
@@ -404,18 +430,34 @@ export function AssessmentAttemptPage() {
     );
   }
 
+  const resolvedTitle = assessment?.title ?? attempt.assessment_title;
+  const resolvedDifficulty = assessment?.difficulty ?? attempt.assessment_difficulty ?? 'INTERMEDIATE';
+
+  const resolvedDisclosureStatus =
+    submission?.disclosure_status ??
+    (submission?.status === 'PENDING_EVALUATION'
+      ? 'PENDING_EVALUATION'
+      : submission?.results_disclosed === false
+        ? 'WITHHELD_RETAKES_OPEN'
+        : 'DISCLOSED');
+  const resultsDisclosed = submission
+    ? (submission.results_disclosed ?? resolvedDisclosureStatus === 'DISCLOSED')
+    : false;
+
   const attemptStatusBadge = isSubmitted ? (
-    <Badge
-      variant={
-        submission?.status === 'AUTO_GRADED' || submission?.status === 'EVALUATED'
-          ? submission.passed
-            ? 'verified'
-            : 'self-reported'
-          : 'accent'
-      }
-    >
-      {submission?.status === 'EVALUATED' ? 'Evaluated' : 'Submitted'}
-    </Badge>
+    resolvedDisclosureStatus === 'PENDING_EVALUATION' ? (
+      <Badge variant="accent">Pending Evaluation</Badge>
+    ) : !resultsDisclosed ? (
+      <Badge variant="neutral">
+        {submission?.status === 'EVALUATED'
+          ? 'Evaluated · Retakes Open'
+          : 'Submitted · Retakes Open'}
+      </Badge>
+    ) : (
+      <Badge variant={submission?.passed ? 'verified' : 'self-reported'}>
+        {submission?.status === 'EVALUATED' ? 'Evaluated' : 'Submitted'}
+      </Badge>
+    )
   ) : isExpired ? (
     <Badge variant="self-reported">Expired</Badge>
   ) : (
@@ -431,11 +473,11 @@ export function AssessmentAttemptPage() {
               <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
                 Attempt #{attempt.attempt_number}
               </p>
-              <DifficultyBadge difficulty={assessment.difficulty} />
+              <DifficultyBadge difficulty={resolvedDifficulty} />
               {attemptStatusBadge}
             </div>
             <h1 className="mt-1.5 text-xl font-bold tracking-tight text-ink-primary sm:text-2xl">
-              {assessment.title}
+              {resolvedTitle}
             </h1>
           </div>
 
@@ -538,8 +580,10 @@ export function AssessmentAttemptPage() {
               </p>
             </div>
 
-            {submission.status === 'PENDING_EVALUATION' && submission.requires_manual_evaluation ? (
+            {resolvedDisclosureStatus === 'PENDING_EVALUATION' ? (
               <Badge variant="accent">Pending Manual Evaluation</Badge>
+            ) : !resultsDisclosed ? (
+              <Badge variant="neutral">Results Withheld (Retakes Open)</Badge>
             ) : submission.passed === true ? (
               <Badge variant="verified">Passed ({submission.passing_score}% required)</Badge>
             ) : submission.passed === false ? (
@@ -564,18 +608,25 @@ export function AssessmentAttemptPage() {
                 data-testid="submission-objective-score"
                 className="mt-1 text-lg font-bold text-ink-primary"
               >
-                {submission.objective_max_points > 0
-                  ? `${submission.objective_score} / ${submission.objective_max_points} pts (${submission.objective_percentage ?? 0}%)`
-                  : 'No auto-scored tasks'}
+                {!resultsDisclosed
+                  ? resolvedDisclosureStatus === 'PENDING_EVALUATION' &&
+                    submission.retake_window_closed
+                    ? 'Pending final evaluation'
+                    : 'Withheld until retake window closes'
+                  : submission.objective_max_points > 0 && submission.objective_score !== null
+                    ? `${submission.objective_score} / ${submission.objective_max_points} pts (${submission.objective_percentage ?? 0}%)`
+                    : 'No auto-scored tasks'}
               </p>
             </div>
 
             <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
               <p className="font-mono text-[11px] text-ink-muted uppercase">
-                {submission.status === 'EVALUATED' ? 'Final Score' : 'Responses Captured'}
+                {resultsDisclosed && submission.final_score !== null
+                  ? 'Final Score'
+                  : 'Responses Captured'}
               </p>
               <p className="mt-1 text-lg font-bold text-ink-primary">
-                {submission.status === 'EVALUATED' && submission.final_score !== null
+                {resultsDisclosed && submission.final_score !== null
                   ? `${submission.final_score} / ${submission.total_max_points} pts (${submission.final_percentage ?? 0}%)`
                   : `${submission.answered_tasks} / ${submission.total_tasks} tasks answered`}
               </p>
@@ -584,23 +635,57 @@ export function AssessmentAttemptPage() {
             <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
               <p className="font-mono text-[11px] text-ink-muted uppercase">Manual Evaluation</p>
               <p className="mt-1 text-lg font-bold text-ink-primary">
-                {submission.status === 'EVALUATED'
-                  ? `Completed (${submission.manual_score ?? 0} / ${submission.manual_max_points} pts)`
-                  : submission.requires_manual_evaluation
-                    ? `${submission.pending_manual_tasks} task${submission.pending_manual_tasks === 1 ? '' : 's'} pending (${submission.manual_max_points} pts)`
-                    : 'Not required'}
+                {resolvedDisclosureStatus === 'PENDING_EVALUATION'
+                  ? `${submission.pending_manual_tasks} task${submission.pending_manual_tasks === 1 ? '' : 's'} pending (${submission.manual_max_points} pts)`
+                  : !resultsDisclosed
+                    ? `${submission.attempts_remaining ?? 0} retake${(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining`
+                    : submission.status === 'EVALUATED'
+                      ? `Completed (${submission.manual_score ?? 0} / ${submission.manual_max_points} pts)`
+                      : 'Not required'}
               </p>
             </div>
           </div>
 
-          {submission.status === 'PENDING_EVALUATION' && submission.requires_manual_evaluation && (
-            <div className="mt-4 rounded-[var(--radius-control)] border border-accent-bright/30 bg-accent-primary/10 px-4 py-3 text-sm text-ink-secondary">
-              Short-answer and practical tasks require manual evaluation before a final pass/fail
-              decision can be issued.
+          {resolvedDisclosureStatus === 'PENDING_EVALUATION' && (
+            <div
+              data-testid="submission-disclosure-notice"
+              className="mt-4 rounded-[var(--radius-control)] border border-accent-bright/30 bg-accent-primary/10 px-4 py-3 text-sm text-ink-secondary"
+            >
+              {submission.retake_window_closed
+                ? submission.assessment_status === 'ARCHIVED'
+                  ? 'This assessment is archived and closed. Short-answer and practical tasks are awaiting manual evaluation; your final results will be available as soon as grading completes.'
+                  : 'All permitted attempts have been used. Short-answer and practical tasks are awaiting manual evaluation before your final pass/fail results are released.'
+                : `Submitted and awaiting manual evaluation. Final scores and outcomes also remain withheld until your retake window closes (${submission.attempts_remaining ?? 0} retake${(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining).`}
             </div>
           )}
 
-          {submission.status === 'EVALUATED' && submission.overall_feedback && (
+          {resolvedDisclosureStatus === 'WITHHELD_RETAKES_OPEN' && (
+            <div
+              data-testid="submission-disclosure-notice"
+              className="mt-4 rounded-[var(--radius-control)] border border-line-strong bg-canvas/70 px-4 py-3 text-sm text-ink-secondary"
+            >
+              {submission.status === 'EVALUATED'
+                ? 'Evaluation is complete, but retakes remain.'
+                : 'Submission recorded, and retakes remain.'}{' '}
+              Your scores, pass/fail result, and reviewer feedback remain withheld until all
+              attempts are exhausted or the assessment is closed (
+              {submission.attempts_remaining ?? 0} retake
+              {(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining).
+            </div>
+          )}
+
+          {resultsDisclosed && (
+            <div
+              data-testid="submission-disclosure-notice"
+              className="mt-4 rounded-[var(--radius-control)] border border-status-verified/30 bg-status-verified/10 px-4 py-3 text-sm text-ink-secondary"
+            >
+              {submission.assessment_status === 'ARCHIVED'
+                ? 'This assessment is archived and closed. Final results and any verified skill evidence are now available.'
+                : 'All permitted attempts are exhausted. Final results and any verified skill evidence are now available.'}
+            </div>
+          )}
+
+          {resultsDisclosed && submission.status === 'EVALUATED' && submission.overall_feedback && (
             <div className="mt-4 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/60 px-4 py-3 text-sm text-ink-secondary">
               <p className="font-mono text-[11px] text-ink-muted uppercase">Reviewer Feedback</p>
               <p className="mt-1 whitespace-pre-line text-ink-primary">
@@ -630,7 +715,7 @@ export function AssessmentAttemptPage() {
                     </div>
                     <span className="font-mono text-xs text-ink-secondary">
                       {item.evaluation_status === 'AUTO_SCORED'
-                        ? `Auto-scored: ${item.score ?? 0} / ${item.max_points} pts`
+                        ? `Auto-scored (${item.max_points} pts max)`
                         : `Pending manual evaluation (${item.max_points} pts)`}
                     </span>
                   </li>
@@ -652,17 +737,20 @@ export function AssessmentAttemptPage() {
             >
               Back to Assessments
             </Link>
-            <Link
-              to={`/assessments/${assessment.id}`}
-              className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
-            >
-              View Assessment Overview
-            </Link>
+            {assessment && (
+              <Link
+                to={`/assessments/${assessment.id}`}
+                className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
+              >
+                View Assessment Overview
+              </Link>
+            )}
           </div>
         </Card>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {tasks.length > 0 ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <aside className="lg:col-span-4">
           <Card className="p-4">
             <div className="flex items-center justify-between gap-2">
@@ -896,6 +984,58 @@ export function AssessmentAttemptPage() {
           )}
         </section>
       </div>
+      ) : isSubmitted && submission ? (
+        <Card className="p-6">
+          <h2 className="text-base font-semibold text-ink-primary">
+            Recorded Responses (Read-Only)
+          </h2>
+          {submission.responses_snapshot.length > 0 ? (
+            <ul className="mt-4 space-y-3">
+              {submission.responses_snapshot.map((item) => (
+                <li
+                  key={item.task_id}
+                  className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-accent-bright">
+                        Task {item.order}
+                      </span>
+                      <span className="text-sm font-semibold text-ink-primary">
+                        {item.task_title}
+                      </span>
+                      <TaskTypeBadge taskType={item.task_type} />
+                    </div>
+                    <Badge variant="neutral">{item.max_points} pts</Badge>
+                  </div>
+                  <p className="mt-2 whitespace-pre-line text-sm text-ink-secondary">
+                    {item.task_type === 'MULTIPLE_CHOICE'
+                      ? item.selected_option_text ?? 'No option selected.'
+                      : item.response_text || 'No response submitted.'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-ink-secondary">
+              Protected task prompts and options remain hidden in submitted read-only view.
+            </p>
+          )}
+        </Card>
+      ) : isExpired ? (
+        <Card className="p-6">
+          <h2 className="text-base font-semibold text-ink-primary">Attempt Closed (Read-Only)</h2>
+          <p className="mt-2 text-sm text-ink-secondary">
+            Protected task prompts and options are no longer accessible because this attempt has
+            expired or the assessment has been archived. {attempt.responses.length} saved response
+            {attempt.responses.length === 1 ? ' was' : 's were'} recorded before closure.
+          </p>
+        </Card>
+      ) : (
+        <Card className="p-6">
+          <p className="text-sm text-ink-secondary">This assessment has no tasks configured.</p>
+        </Card>
+      )}
 
       <ConfirmDialog
         open={submitDialogOpen}

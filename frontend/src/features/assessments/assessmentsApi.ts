@@ -12,6 +12,7 @@ import type {
   AttemptResponse,
   CandidateAssessmentDetail,
   CandidateAssessmentSummary,
+  CandidateTask,
   EvaluationCriterion,
   PaginatedResponse,
   SaveAttemptResponsePayload,
@@ -68,6 +69,12 @@ export function listCandidateAttempts(assessmentId?: string): Promise<Assessment
 
 export function getCandidateAttempt(attemptId: string): Promise<AssessmentAttempt> {
   return authenticatedRequest<AssessmentAttempt>(`/v1/attempts/${attemptId}/`, {
+    method: 'GET',
+  });
+}
+
+export function getAttemptTasks(attemptId: string): Promise<CandidateTask[]> {
+  return authenticatedRequest<CandidateTask[]>(`/v1/attempts/${attemptId}/tasks/`, {
     method: 'GET',
   });
 }

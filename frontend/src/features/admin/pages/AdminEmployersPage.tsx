@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
@@ -10,11 +10,13 @@ import { AuthApiError } from '../../auth/authApi';
 import { useAuth } from '../../auth/useAuth';
 import {
   getAdminEmployerShortlist,
+  getAdminOverview,
   listAdminUsers,
   updateAdminUserStatus,
 } from '../adminApi';
 import type {
   AdminEmployerShortlistResponse,
+  AdminRoleUserCounts,
   AdminUserListResponse,
   AdminUserSummary,
 } from '../types';
@@ -58,6 +60,7 @@ function formatEnumLabel(value: string | null): string {
 
 export function AdminEmployersPage() {
   const { user: currentUser } = useAuth();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const parsed = useMemo(() => parseEmployerSearchParams(searchParams), [searchParams]);
 
@@ -84,6 +87,7 @@ export function AdminEmployersPage() {
   const [settledState, setSettledState] = useState<{
     requestKey: string;
     data: AdminUserListResponse | null;
+    employerSummary: AdminRoleUserCounts | null;
     error: string | null;
   } | null>(null);
   const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
@@ -98,6 +102,8 @@ export function AdminEmployersPage() {
 
   const loading = settledState?.requestKey !== requestKey;
   const data = settledState?.requestKey === requestKey ? settledState.data : null;
+  const employerSummary =
+    settledState?.requestKey === requestKey ? settledState.employerSummary : null;
   const loadError = settledState?.requestKey === requestKey ? settledState.error : null;
 
   // Shortlist counts cache for listed employers
@@ -135,17 +141,30 @@ export function AdminEmployersPage() {
 
     const fetchEmployers = async () => {
       try {
-        const response = await listAdminUsers({
-          role: 'EMPLOYER',
-          search: parsed.search,
-          is_active: parsed.isActive,
-          page: parsed.page,
-          page_size: PAGE_SIZE,
-        });
+        const [usersResult, overviewResult] = await Promise.allSettled([
+          listAdminUsers({
+            role: 'EMPLOYER',
+            search: parsed.search,
+            is_active: parsed.isActive,
+            page: parsed.page,
+            page_size: PAGE_SIZE,
+          }),
+          getAdminOverview(),
+        ]);
 
         if (!active || requestId !== listRequestIdRef.current) {
           return;
         }
+
+        if (usersResult.status === 'rejected') {
+          throw usersResult.reason;
+        }
+
+        const response = usersResult.value;
+        const resolvedEmployerSummary =
+          overviewResult.status === 'fulfilled'
+            ? overviewResult.value.users.by_role.EMPLOYER
+            : null;
 
         const maxValidPage = Math.max(1, response.total_pages || 1);
         if (parsed.page > maxValidPage) {
@@ -162,6 +181,7 @@ export function AdminEmployersPage() {
         setSettledState({
           requestKey,
           data: response,
+          employerSummary: resolvedEmployerSummary,
           error: null,
         });
 
@@ -172,13 +192,15 @@ export function AdminEmployersPage() {
             response.results.map(async (emp) => {
               try {
                 const sl = await getAdminEmployerShortlist(emp.id, { page_size: 1 });
-                counts[emp.id] = sl.count;
+                if (typeof sl?.count === 'number') {
+                  counts[emp.id] = sl.count;
+                }
               } catch {
-                // Ignore prefetch error
+                // Ignore prefetch error so directory remains usable
               }
             }),
           );
-          if (active && requestId === listRequestIdRef.current) {
+          if (active && requestId === listRequestIdRef.current && Object.keys(counts).length > 0) {
             setShortlistCounts((prev) => ({ ...prev, ...counts }));
           }
         })();
@@ -193,6 +215,7 @@ export function AdminEmployersPage() {
         setSettledState({
           requestKey,
           data: null,
+          employerSummary: null,
           error: message,
         });
       }
@@ -297,7 +320,11 @@ export function AdminEmployersPage() {
       else next.delete('page');
     }
 
-    setSearchParams(next);
+    if (next.toString() === searchParams.toString()) {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams(next);
+    }
   };
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -310,7 +337,11 @@ export function AdminEmployersPage() {
 
   const handleClearFilters = () => {
     setSearchInput('');
-    setSearchParams(new URLSearchParams());
+    if (searchParams.toString() === '') {
+      setReloadTick((prev) => prev + 1);
+    } else {
+      setSearchParams(new URLSearchParams());
+    }
   };
 
   const handleOpenEmployerShortlist = (emp: AdminUserSummary) => {
@@ -322,7 +353,15 @@ export function AdminEmployersPage() {
   };
 
   const handleToggleStatus = async (target: AdminUserSummary, nextStatus: boolean) => {
+    if (mutatingUserId) {
+      return;
+    }
+
     if (!nextStatus) {
+      if (target.id === currentUser?.id) {
+        setActionError('Administrators cannot deactivate their own account.');
+        return;
+      }
       setDeactivateTarget(target);
       return;
     }
@@ -333,7 +372,7 @@ export function AdminEmployersPage() {
 
     try {
       const updated = await updateAdminUserStatus(target.id, true);
-      setFeedbackMessage(`${updated.full_name} has been reactivated.`);
+      setFeedbackMessage(`Activated account for ${updated.full_name} (${updated.email}).`);
       if (selectedEmployer && selectedEmployer.id === target.id) {
         setSelectedEmployer({
           ...selectedEmployer,
@@ -352,7 +391,7 @@ export function AdminEmployersPage() {
   };
 
   const handleConfirmDeactivation = async () => {
-    if (!deactivateTarget) {
+    if (!deactivateTarget || mutatingUserId) {
       return;
     }
 
@@ -365,7 +404,7 @@ export function AdminEmployersPage() {
       const updated = await updateAdminUserStatus(target.id, false);
       setDeactivateTarget(null);
       setFeedbackMessage(
-        `${updated.full_name} has been deactivated. Active sessions have been invalidated.`,
+        `Deactivated account for ${updated.full_name} (${updated.email}). Existing sessions have been invalidated.`,
       );
       if (selectedEmployer && selectedEmployer.id === target.id) {
         setSelectedEmployer({
@@ -385,10 +424,17 @@ export function AdminEmployersPage() {
     }
   };
 
-  const summary = data?.summary ?? { total: 0, active: 0, inactive: 0 };
   const employers = data?.results ?? [];
   const totalPages = data?.total_pages ?? 1;
   const hasActiveFilters = Boolean(parsed.search || parsed.isActive);
+  const totalEmployersDisplay =
+    employerSummary !== null
+      ? employerSummary.total
+      : !hasActiveFilters && data
+        ? data.count
+        : '—';
+  const activeEmployersDisplay = employerSummary !== null ? employerSummary.active : '—';
+  const inactiveEmployersDisplay = employerSummary !== null ? employerSummary.inactive : '—';
 
   return (
     <div className="space-y-6">
@@ -420,13 +466,13 @@ export function AdminEmployersPage() {
       </div>
 
       {/* Summary KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3" aria-label="Employer account totals">
         <Card className="p-4 sm:p-5">
           <span className="block font-mono text-[11px] text-ink-muted uppercase">
             Total Employers
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-ink-primary tabular-nums">
-            {summary.total}
+            {totalEmployersDisplay}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Registered employer accounts</p>
         </Card>
@@ -436,7 +482,7 @@ export function AdminEmployersPage() {
             Active Accounts
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-emerald-300 tabular-nums">
-            {summary.active}
+            {activeEmployersDisplay}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Enabled and able to shortlist candidates</p>
         </Card>
@@ -446,7 +492,7 @@ export function AdminEmployersPage() {
             Inactive Accounts
           </span>
           <p className="mt-1.5 font-mono text-3xl font-bold text-ink-muted tabular-nums">
-            {summary.inactive}
+            {inactiveEmployersDisplay}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">Deactivated with sessions revoked</p>
         </Card>
@@ -487,7 +533,7 @@ export function AdminEmployersPage() {
               <div className="flex gap-2">
                 <input
                   id="employer-search"
-                  type="text"
+                  type="search"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search by employer name or email..."
@@ -496,6 +542,17 @@ export function AdminEmployersPage() {
                 <Button type="submit" variant="secondary" size="sm" className="shrink-0">
                   Search
                 </Button>
+                {(hasActiveFilters || searchInput) && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleClearFilters}
+                    className="shrink-0"
+                  >
+                    Clear
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -622,6 +679,8 @@ export function AdminEmployersPage() {
                   <tbody className="divide-y divide-line-subtle">
                     {employers.map((emp) => {
                       const count = shortlistCounts[emp.id];
+                      const isSelf = emp.id === currentUser?.id;
+                      const isMutating = mutatingUserId === emp.id;
                       return (
                         <tr
                           key={emp.id}
@@ -641,19 +700,45 @@ export function AdminEmployersPage() {
                           </td>
                           <td className="px-5 py-4">
                             <span className="font-mono text-xs font-semibold tabular-nums text-ink-primary">
-                              {count !== undefined
+                              {typeof count === 'number'
                                 ? `${count} candidate${count === 1 ? '' : 's'}`
                                 : '—'}
                             </span>
                           </td>
                           <td className="px-5 py-4 text-right">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => handleOpenEmployerShortlist(emp)}
-                            >
-                              Inspect Shortlist
-                            </Button>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleOpenEmployerShortlist(emp)}
+                              >
+                                Inspect Shortlist
+                              </Button>
+                              {emp.is_active ? (
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  disabled={isSelf || isMutating}
+                                  title={
+                                    isSelf
+                                      ? 'You cannot deactivate your own active admin account.'
+                                      : undefined
+                                  }
+                                  onClick={() => void handleToggleStatus(emp, false)}
+                                >
+                                  {isMutating ? 'Updating...' : 'Deactivate'}
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={isMutating}
+                                  onClick={() => void handleToggleStatus(emp, true)}
+                                >
+                                  {isMutating ? 'Updating...' : 'Activate'}
+                                </Button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -734,6 +819,29 @@ export function AdminEmployersPage() {
               </div>
             </div>
 
+            {/* Modal Action Feedback & Error Alerts */}
+            {feedbackMessage && (
+              <Card className="mt-4 border-emerald-500/40 bg-emerald-950/20 p-3.5" role="status">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-medium text-emerald-200">{feedbackMessage}</p>
+                  <Button variant="secondary" size="sm" onClick={() => setFeedbackMessage(null)}>
+                    Dismiss
+                  </Button>
+                </div>
+              </Card>
+            )}
+
+            {actionError && (
+              <Card className="mt-4 border-status-danger/40 bg-status-danger/10 p-3.5" role="alert">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-medium text-rose-200">{actionError}</p>
+                  <Button variant="secondary" size="sm" onClick={() => setActionError(null)}>
+                    Dismiss
+                  </Button>
+                </div>
+              </Card>
+            )}
+
             {/* Employer Account Governance Actions */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-4">
               <div>
@@ -755,7 +863,7 @@ export function AdminEmployersPage() {
                     variant="danger"
                     size="sm"
                     disabled={mutatingUserId === selectedEmployer.id}
-                    onClick={() => handleToggleStatus(selectedEmployer, false)}
+                    onClick={() => void handleToggleStatus(selectedEmployer, false)}
                   >
                     Deactivate Employer
                   </Button>
@@ -764,7 +872,7 @@ export function AdminEmployersPage() {
                     variant="primary"
                     size="sm"
                     disabled={mutatingUserId === selectedEmployer.id}
-                    onClick={() => handleToggleStatus(selectedEmployer, true)}
+                    onClick={() => void handleToggleStatus(selectedEmployer, true)}
                   >
                     Reactivate Employer
                   </Button>
@@ -879,6 +987,10 @@ export function AdminEmployersPage() {
                         <div className="pt-2">
                           <Link
                             to={`/employer/candidates/${c.candidate_id}/passport`}
+                            state={{
+                              fromPath: '/admin/employers',
+                              fromSearch: location.search,
+                            }}
                             className="inline-flex items-center text-xs font-semibold text-accent-bright hover:underline"
                           >
                             View Candidate Skill Passport &rarr;
@@ -927,13 +1039,21 @@ export function AdminEmployersPage() {
       <ConfirmDialog
         open={Boolean(deactivateTarget)}
         title="Deactivate Employer Account?"
-        description={`Are you sure you want to deactivate ${deactivateTarget?.full_name}? Deactivating an employer account immediately revokes all active session tokens and prevents the employer from logging in or making API requests.`}
-        confirmLabel="Deactivate Account"
+        description={
+          deactivateTarget
+            ? `Are you sure you want to deactivate ${deactivateTarget.full_name} (${deactivateTarget.email})? Deactivating an employer account immediately invalidates all active session tokens and prevents the employer from logging in or making API requests.`
+            : ''
+        }
+        confirmLabel={mutatingUserId ? 'Deactivating...' : 'Deactivate Account'}
         cancelLabel="Cancel"
         confirmVariant="danger"
         confirmDisabled={Boolean(mutatingUserId)}
         onConfirm={handleConfirmDeactivation}
-        onCancel={() => setDeactivateTarget(null)}
+        onCancel={() => {
+          if (!mutatingUserId) {
+            setDeactivateTarget(null);
+          }
+        }}
       />
     </div>
   );

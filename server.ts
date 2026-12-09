@@ -1,16 +1,17 @@
 import path from 'node:path';
 import express from 'express';
 import { createApiApp } from './server/app.ts';
+import { validateServerConfig } from './server/config.ts';
 
-const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const FRONTEND_ROOT = path.resolve(import.meta.dirname, 'frontend');
 const FRONTEND_DIST = path.resolve(FRONTEND_ROOT, 'dist');
 
-async function startServer(): Promise<void> {
+export async function startServer(): Promise<void> {
+  const config = validateServerConfig();
   const app = createApiApp();
 
-  if (process.env.NODE_ENV === 'production') {
+  if (config.isProduction) {
     app.use(express.static(FRONTEND_DIST));
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path.startsWith('/api/')) {
@@ -33,9 +34,15 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Global Skill-To-Job OS listening on http://${HOST}:${PORT}`);
+  app.listen(config.port, HOST, () => {
+    console.log(`Global Skill-To-Job OS listening on http://${HOST}:${config.port}`);
   });
 }
 
-void startServer();
+if (process.env.NODE_ENV !== 'test') {
+  void startServer().catch((err: unknown) => {
+    console.error('[FATAL] Server startup failed:', err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
+

@@ -12,6 +12,22 @@ export type TaskType = 'MULTIPLE_CHOICE' | 'SHORT_ANSWER' | 'PRACTICAL_TEXT';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED';
 export type SubmissionStatus = 'PENDING_EVALUATION' | 'AUTO_GRADED' | 'EVALUATED';
 export type EvidenceVerificationSource = 'AUTO_GRADED' | 'ADMIN_EVALUATED';
+export type ResultDisclosureStatus =
+  | 'PENDING_EVALUATION'
+  | 'WITHHELD_RETAKES_OPEN'
+  | 'DISCLOSED';
+
+export interface AssessmentAttemptWindowState {
+  candidateId: string;
+  assessmentId: string;
+  attemptsUsed: number;
+  maxAttempts: number;
+  attemptsRemaining: number;
+  hasActiveInProgress: boolean;
+  isArchived: boolean;
+  retakeWindowClosed: boolean;
+  assessmentStatus: AssessmentStatus;
+}
 
 export interface SkillEvidenceRecord {
   id: string;
@@ -318,6 +334,24 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+export function calculatePercentage(score: number, totalMaxPoints: number): number | null {
+  if (totalMaxPoints <= 0) {
+    return null;
+  }
+  return Number(((score / totalMaxPoints) * 100).toFixed(2));
+}
+
+export function hasMetPassingThreshold(
+  score: number,
+  totalMaxPoints: number,
+  passingScore: number,
+): boolean {
+  if (totalMaxPoints <= 0) {
+    return false;
+  }
+  return score * 100 >= passingScore * totalMaxPoints;
+}
+
 export function slugify(text: string): string {
   const base = text
     .toLowerCase()
@@ -424,13 +458,15 @@ export function recordVerifiedSkillEvidence(
     ? submission.assessment_skill_ids
     : [];
 
-  const createdRecords: SkillEvidenceRecord[] = [];
+  const recordedList: SkillEvidenceRecord[] = [];
   const seenSkillIds = new Set<string>();
   const resolvedVerifiedAt =
     verificationSource === 'AUTO_GRADED'
       ? submission.submitted_at || verifiedAt
       : submission.reviewed_at || verifiedAt;
   const createdAt = nowIso();
+  const nextFinalScore = submission.final_score ?? submission.objective_score;
+  const nextFinalPercentage = submission.final_percentage ?? submission.objective_percentage ?? 0;
 
   for (const skillId of capturedSkillIds) {
     if (seenSkillIds.has(skillId) || !store.skills.has(skillId)) {
@@ -438,14 +474,47 @@ export function recordVerifiedSkillEvidence(
     }
     seenSkillIds.add(skillId);
 
-    let alreadyRecorded = false;
+    // Assessment-level deduplication (candidate_id + assessment_id + skill_id):
+    // Prevent repeated passes of the same assessment from inflating evidence counts.
+    // Retain the highest-scoring evidence record (percentage first, then raw score).
+    let existingForAssessmentSkill: SkillEvidenceRecord | undefined;
     for (const existing of store.skillEvidence.values()) {
-      if (existing.submission_id === submission.id && existing.skill_id === skillId) {
-        alreadyRecorded = true;
+      if (
+        existing.candidate_id === submission.candidate_id &&
+        existing.assessment_id === submission.assessment_id &&
+        existing.skill_id === skillId
+      ) {
+        existingForAssessmentSkill = existing;
         break;
       }
     }
-    if (alreadyRecorded) {
+
+    if (existingForAssessmentSkill) {
+      if (existingForAssessmentSkill.submission_id === submission.id) {
+        continue;
+      }
+      const isHigherScore =
+        nextFinalPercentage > existingForAssessmentSkill.final_percentage ||
+        (nextFinalPercentage === existingForAssessmentSkill.final_percentage &&
+          nextFinalScore > existingForAssessmentSkill.final_score);
+
+      if (isHigherScore) {
+        existingForAssessmentSkill.assessment_title =
+          submission.assessment_title || assessment?.title || 'Assessment';
+        existingForAssessmentSkill.assessment_difficulty =
+          assessment?.difficulty ?? existingForAssessmentSkill.assessment_difficulty;
+        existingForAssessmentSkill.submission_id = submission.id;
+        existingForAssessmentSkill.attempt_id = submission.attempt_id;
+        existingForAssessmentSkill.attempt_number = submission.attempt_number;
+        existingForAssessmentSkill.verification_source = verificationSource;
+        existingForAssessmentSkill.final_score = nextFinalScore;
+        existingForAssessmentSkill.total_max_points = submission.total_max_points;
+        existingForAssessmentSkill.final_percentage = nextFinalPercentage;
+        existingForAssessmentSkill.passing_score = submission.passing_score;
+        existingForAssessmentSkill.submitted_at = submission.submitted_at;
+        existingForAssessmentSkill.verified_at = resolvedVerifiedAt;
+        recordedList.push(existingForAssessmentSkill);
+      }
       continue;
     }
 
@@ -460,9 +529,9 @@ export function recordVerifiedSkillEvidence(
       attempt_id: submission.attempt_id,
       attempt_number: submission.attempt_number,
       verification_source: verificationSource,
-      final_score: submission.final_score ?? submission.objective_score,
+      final_score: nextFinalScore,
       total_max_points: submission.total_max_points,
-      final_percentage: submission.final_percentage ?? submission.objective_percentage ?? 0,
+      final_percentage: nextFinalPercentage,
       passing_score: submission.passing_score,
       submitted_at: submission.submitted_at,
       verified_at: resolvedVerifiedAt,
@@ -470,10 +539,291 @@ export function recordVerifiedSkillEvidence(
     };
 
     store.skillEvidence.set(evidence.id, evidence);
-    createdRecords.push(evidence);
+    recordedList.push(evidence);
   }
 
-  return createdRecords;
+  return recordedList;
+}
+
+function findCandidateProfileByUserId(userId: string): CandidateProfileRecord | undefined {
+  for (const profile of store.profiles.values()) {
+    if (profile.userId === userId) {
+      return profile;
+    }
+  }
+  return undefined;
+}
+
+export function getAssessmentAttemptWindowState(
+  candidateId: string,
+  assessmentId: string,
+  nowMs = Date.now(),
+): AssessmentAttemptWindowState {
+  const assessment = store.assessments.get(assessmentId);
+  const attempts = Array.from(store.attempts.values()).filter(
+    (att) => att.candidateId === candidateId && att.assessmentId === assessmentId,
+  );
+  const hasActiveInProgress = attempts.some(
+    (att) => att.status === 'IN_PROGRESS' && Date.parse(att.expires_at) > nowMs,
+  );
+  const attemptsUsed = attempts.length;
+  const maxAttempts = assessment?.max_attempts ?? Math.max(attemptsUsed, 1);
+  const isArchived = assessment?.status === 'ARCHIVED';
+  const assessmentStatus: AssessmentStatus = assessment?.status ?? 'PUBLISHED';
+  const attemptsRemaining = isArchived ? 0 : Math.max(0, maxAttempts - attemptsUsed);
+  const retakeWindowClosed =
+    !hasActiveInProgress && (attemptsUsed >= maxAttempts || isArchived);
+
+  return {
+    candidateId,
+    assessmentId,
+    attemptsUsed,
+    maxAttempts,
+    attemptsRemaining,
+    hasActiveInProgress,
+    isArchived,
+    retakeWindowClosed,
+    assessmentStatus,
+  };
+}
+
+export function getSubmissionDisclosureState(
+  submission: SubmissionRecord,
+  nowMs = Date.now(),
+): AssessmentAttemptWindowState & {
+  resultsDisclosed: boolean;
+  disclosureStatus: ResultDisclosureStatus;
+} {
+  const windowState = getAssessmentAttemptWindowState(
+    submission.candidate_id,
+    submission.assessment_id,
+    nowMs,
+  );
+
+  if (submission.status === 'PENDING_EVALUATION') {
+    return {
+      ...windowState,
+      resultsDisclosed: false,
+      disclosureStatus: 'PENDING_EVALUATION',
+    };
+  }
+
+  if (!windowState.retakeWindowClosed) {
+    return {
+      ...windowState,
+      resultsDisclosed: false,
+      disclosureStatus: 'WITHHELD_RETAKES_OPEN',
+    };
+  }
+
+  return {
+    ...windowState,
+    resultsDisclosed: true,
+    disclosureStatus: 'DISCLOSED',
+  };
+}
+
+export function isSubmissionResultDisclosed(
+  submission: SubmissionRecord,
+  nowMs = Date.now(),
+): boolean {
+  return getSubmissionDisclosureState(submission, nowMs).resultsDisclosed;
+}
+
+function selectBestPassingSubmission(submissions: SubmissionRecord[]): SubmissionRecord | null {
+  const passing = submissions.filter(
+    (sub) => sub.status !== 'PENDING_EVALUATION' && sub.passed === true,
+  );
+  if (passing.length === 0) {
+    return null;
+  }
+
+  passing.sort((a, b) => {
+    const aPct = a.final_percentage ?? a.objective_percentage ?? 0;
+    const bPct = b.final_percentage ?? b.objective_percentage ?? 0;
+    if (bPct !== aPct) {
+      return bPct - aPct;
+    }
+
+    const aScore = a.final_score ?? a.objective_score;
+    const bScore = b.final_score ?? b.objective_score;
+    if (bScore !== aScore) {
+      return bScore - aScore;
+    }
+
+    const aTs = a.reviewed_at || a.submitted_at;
+    const bTs = b.reviewed_at || b.submitted_at;
+    if (bTs !== aTs) {
+      return bTs.localeCompare(aTs);
+    }
+
+    return b.attempt_number - a.attempt_number;
+  });
+
+  return passing[0] ?? null;
+}
+
+function syncCandidateSkillVerificationFlags(
+  candidateId: string,
+  skillIds: Iterable<string>,
+  timestamp: string,
+): void {
+  const profile = findCandidateProfileByUserId(candidateId);
+  if (!profile) {
+    return;
+  }
+  const targetSkillSet = new Set(skillIds);
+  if (targetSkillSet.size === 0) {
+    return;
+  }
+  for (const cs of store.candidateSkills.values()) {
+    if (cs.candidateProfileId === profile.id && targetSkillSet.has(cs.skillId)) {
+      const shouldBeVerified = hasVerifiedSkillEvidence(candidateId, cs.skillId);
+      if (cs.is_verified !== shouldBeVerified) {
+        cs.is_verified = shouldBeVerified;
+        cs.updated_at = timestamp;
+      }
+    }
+  }
+}
+
+export function reconcileAssessmentEvidence(
+  candidateId: string,
+  assessmentId: string,
+  timestamp = nowIso(),
+): { finalized: boolean; verifiedSkillIds: string[]; unmatchedSkillIds: string[] } {
+  const assessment = store.assessments.get(assessmentId);
+  if (!assessment) {
+    return { finalized: false, verifiedSkillIds: [], unmatchedSkillIds: [] };
+  }
+
+  const attempts = Array.from(store.attempts.values()).filter(
+    (att) => att.candidateId === candidateId && att.assessmentId === assessmentId,
+  );
+  const submissions = Array.from(store.submissions.values()).filter(
+    (sub) => sub.candidate_id === candidateId && sub.assessment_id === assessmentId,
+  );
+
+  // Preserve synthetic direct-store fixtures where no attempt or submission exists.
+  if (attempts.length === 0 && submissions.length === 0) {
+    return { finalized: false, verifiedSkillIds: [], unmatchedSkillIds: [] };
+  }
+
+  const existingEvidence = Array.from(store.skillEvidence.values()).filter(
+    (ev) => ev.candidate_id === candidateId && ev.assessment_id === assessmentId,
+  );
+  const windowState = getAssessmentAttemptWindowState(candidateId, assessmentId);
+
+  if (!windowState.retakeWindowClosed) {
+    if (existingEvidence.length > 0) {
+      const removedSkillIds = new Set<string>();
+      for (const ev of existingEvidence) {
+        store.skillEvidence.delete(ev.id);
+        removedSkillIds.add(ev.skill_id);
+      }
+      syncCandidateSkillVerificationFlags(candidateId, removedSkillIds, timestamp);
+    }
+    return { finalized: false, verifiedSkillIds: [], unmatchedSkillIds: [] };
+  }
+
+  const bestSubmission = selectBestPassingSubmission(submissions);
+  if (!bestSubmission) {
+    if (existingEvidence.length > 0) {
+      const removedSkillIds = new Set<string>();
+      for (const ev of existingEvidence) {
+        store.skillEvidence.delete(ev.id);
+        removedSkillIds.add(ev.skill_id);
+      }
+      syncCandidateSkillVerificationFlags(candidateId, removedSkillIds, timestamp);
+    }
+    return { finalized: false, verifiedSkillIds: [], unmatchedSkillIds: [] };
+  }
+
+  const expectedSource: EvidenceVerificationSource =
+    bestSubmission.status === 'EVALUATED' ? 'ADMIN_EVALUATED' : 'AUTO_GRADED';
+  const expectedSkillIds = Array.from(
+    new Set(bestSubmission.assessment_skill_ids.filter((id) => store.skills.has(id))),
+  );
+  const expectedSkillSet = new Set(expectedSkillIds);
+
+  const staleSkillIds = new Set<string>();
+  const matchesBestCleanly =
+    existingEvidence.length === expectedSkillIds.length &&
+    existingEvidence.every(
+      (ev) => ev.submission_id === bestSubmission.id && expectedSkillSet.has(ev.skill_id),
+    );
+
+  if (!matchesBestCleanly) {
+    for (const ev of existingEvidence) {
+      if (ev.submission_id !== bestSubmission.id || !expectedSkillSet.has(ev.skill_id)) {
+        store.skillEvidence.delete(ev.id);
+        staleSkillIds.add(ev.skill_id);
+      }
+    }
+    recordVerifiedSkillEvidence(bestSubmission, assessment, expectedSource, timestamp);
+  }
+
+  if (staleSkillIds.size > 0) {
+    syncCandidateSkillVerificationFlags(candidateId, staleSkillIds, timestamp);
+  }
+
+  const matchResult = verifyMatchingCandidateSkills(candidateId, expectedSkillIds, timestamp);
+  return {
+    finalized: true,
+    verifiedSkillIds: matchResult.verifiedSkillIds,
+    unmatchedSkillIds: matchResult.unmatchedSkillIds,
+  };
+}
+
+export function expireStaleAttempts(candidateId?: string, assessmentId?: string): void {
+  const nowMs = Date.now();
+  const ts = nowIso();
+  const affectedPairs = new Map<string, { candidateId: string; assessmentId: string }>();
+
+  for (const attempt of store.attempts.values()) {
+    if (
+      attempt.status === 'IN_PROGRESS' &&
+      (!candidateId || attempt.candidateId === candidateId) &&
+      (!assessmentId || attempt.assessmentId === assessmentId) &&
+      Date.parse(attempt.expires_at) <= nowMs
+    ) {
+      attempt.status = 'EXPIRED';
+      attempt.updated_at = ts;
+      affectedPairs.set(`${attempt.candidateId}:${attempt.assessmentId}`, {
+        candidateId: attempt.candidateId,
+        assessmentId: attempt.assessmentId,
+      });
+    }
+  }
+
+  for (const pair of affectedPairs.values()) {
+    reconcileAssessmentEvidence(pair.candidateId, pair.assessmentId, ts);
+  }
+}
+
+export function reconcileAllCandidateAssessments(candidateId: string, timestamp = nowIso()): void {
+  expireStaleAttempts(candidateId);
+  const assessmentIds = new Set<string>();
+
+  for (const att of store.attempts.values()) {
+    if (att.candidateId === candidateId) {
+      assessmentIds.add(att.assessmentId);
+    }
+  }
+  for (const sub of store.submissions.values()) {
+    if (sub.candidate_id === candidateId) {
+      assessmentIds.add(sub.assessment_id);
+    }
+  }
+  for (const ev of store.skillEvidence.values()) {
+    if (ev.candidate_id === candidateId && store.assessments.has(ev.assessment_id)) {
+      assessmentIds.add(ev.assessment_id);
+    }
+  }
+
+  for (const assessmentId of assessmentIds) {
+    reconcileAssessmentEvidence(candidateId, assessmentId, timestamp);
+  }
 }
 
 export function findUserByEmail(email: string): UserRecord | undefined {
@@ -486,9 +836,43 @@ export function findUserByEmail(email: string): UserRecord | undefined {
   return undefined;
 }
 
-function seedInitialData(): void {
+export function shouldSeedDemoData(env: NodeJS.ProcessEnv = process.env): boolean {
+  const nodeEnv = env.NODE_ENV === undefined ? 'development' : env.NODE_ENV.trim();
+  if (nodeEnv !== 'development' && nodeEnv !== 'test') {
+    return false;
+  }
+  if (env.SEED_DEMO_DATA === 'false') {
+    return false;
+  }
+  return true;
+}
+
+export function clearStore(): void {
+  store.users.clear();
+  store.profiles.clear();
+  store.educations.clear();
+  store.experiences.clear();
+  store.skills.clear();
+  store.candidateSkills.clear();
+  store.certifications.clear();
+  store.assessments.clear();
+  store.tasks.clear();
+  store.criteria.clear();
+  store.attempts.clear();
+  store.attemptResponses.clear();
+  store.submissions.clear();
+  store.evaluations.clear();
+  store.skillEvidence.clear();
+  store.shortlists.clear();
+  store.blacklistedRefreshTokens.clear();
+}
+
+export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!shouldSeedDemoData(env)) {
+    return false;
+  }
   if (store.users.size > 0) {
-    return;
+    return false;
   }
 
   const ts = nowIso();
@@ -799,6 +1183,55 @@ function seedInitialData(): void {
     created_at: ts,
     updated_at: ts,
   });
+  return true;
 }
 
-seedInitialData();
+export function bootstrapProductionAdmin(options: {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+}): UserRecord {
+  const email = options.email.trim().toLowerCase();
+  const password = options.password;
+  const firstName = options.firstName.trim();
+  const lastName = options.lastName.trim();
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('A valid email address is required to bootstrap an administrator.');
+  }
+  if (password.length < 12 || password === 'Password123!') {
+    throw new Error(
+      'Bootstrap administrator password must be at least 12 characters and cannot be the default demo password.',
+    );
+  }
+  if (!firstName || !lastName) {
+    throw new Error('Administrator first and last name cannot be blank.');
+  }
+
+  for (const u of store.users.values()) {
+    if (u.role === 'ADMIN' && u.is_active) {
+      throw new Error('Cannot bootstrap administrator: an active administrator already exists.');
+    }
+  }
+
+  const ts = nowIso();
+  const adminUser: UserRecord = {
+    id: randomUUID(),
+    email,
+    passwordHash: bcrypt.hashSync(password, 12),
+    first_name: firstName,
+    last_name: lastName,
+    role: 'ADMIN',
+    is_active: true,
+    token_version: 0,
+    date_joined: ts,
+    updated_at: ts,
+  };
+  store.users.set(adminUser.id, adminUser);
+  return adminUser;
+}
+
+if (shouldSeedDemoData()) {
+  seedInitialData();
+}
