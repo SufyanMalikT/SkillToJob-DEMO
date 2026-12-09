@@ -481,12 +481,12 @@ export function AdminIntegrityReviewsPage() {
       >
         <Card className="p-4 sm:p-5">
           <span className="block font-mono text-[11px] text-ink-muted uppercase">
-            Matching Reviews
+            Total Reviews
           </span>
           <p className="mt-1.5 font-mono text-2xl font-bold text-ink-primary tabular-nums sm:text-3xl">
             {summary ? summary.total : '—'}
           </p>
-          <p className="mt-1 text-xs text-ink-secondary">Total in filtered queue</p>
+          <p className="mt-1 text-xs text-ink-secondary">All reviews across queue</p>
         </Card>
 
         <Card className="p-4 sm:p-5">

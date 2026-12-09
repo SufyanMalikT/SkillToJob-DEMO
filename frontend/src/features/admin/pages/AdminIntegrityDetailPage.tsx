@@ -204,11 +204,6 @@ function formatClientEventMetadata(
   if (typeof metadata.face_count === 'number' && Number.isFinite(metadata.face_count)) {
     items.push({ label: 'Face count', value: String(metadata.face_count) });
   }
-  if (typeof metadata.confidence === 'number' && Number.isFinite(metadata.confidence)) {
-    const pct =
-      metadata.confidence <= 1 ? Math.round(metadata.confidence * 100) : Math.round(metadata.confidence);
-    items.push({ label: 'Detector confidence', value: `${pct}%` });
-  }
   if (typeof metadata.detector_backend === 'string' && metadata.detector_backend.trim()) {
     items.push({ label: 'Detector backend', value: metadata.detector_backend });
   }
@@ -556,7 +551,7 @@ export function AdminIntegrityDetailPage() {
                     Attempt Overview
                   </h2>
                 <p className="mt-0.5 text-xs text-ink-secondary">
-                  Server-verified session identity, configuration, and current review status.
+                  Server-recorded attempt context, assessment configuration, and current review status.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

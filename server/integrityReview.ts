@@ -443,16 +443,17 @@ integrityReviewRouter.get(
       return a.review.id.localeCompare(b.review.id);
     });
 
-    const statusCounts: Record<IntegrityReviewStatus, number> = {
+    const globalStatusCounts: Record<IntegrityReviewStatus, number> = {
       PENDING: 0,
       UNDER_REVIEW: 0,
       CLEARED: 0,
       WARNING_ISSUED: 0,
       VIOLATION_CONFIRMED: 0,
     };
-    for (const item of matched) {
-      statusCounts[item.review.status] += 1;
+    for (const review of store.integrityReviews.values()) {
+      globalStatusCounts[review.status] += 1;
     }
+    const globalTotal = store.integrityReviews.size;
 
     const count = matched.length;
     const totalPages = Math.max(1, Math.ceil(count / pageSize));
@@ -527,13 +528,13 @@ integrityReviewRouter.get(
             })
           : null,
       summary: {
-        total: count,
-        pending: statusCounts.PENDING,
-        under_review: statusCounts.UNDER_REVIEW,
-        cleared: statusCounts.CLEARED,
-        warning_issued: statusCounts.WARNING_ISSUED,
-        violation_confirmed: statusCounts.VIOLATION_CONFIRMED,
-        by_status: statusCounts,
+        total: globalTotal,
+        pending: globalStatusCounts.PENDING,
+        under_review: globalStatusCounts.UNDER_REVIEW,
+        cleared: globalStatusCounts.CLEARED,
+        warning_issued: globalStatusCounts.WARNING_ISSUED,
+        violation_confirmed: globalStatusCounts.VIOLATION_CONFIRMED,
+        by_status: globalStatusCounts,
       },
       results,
     });

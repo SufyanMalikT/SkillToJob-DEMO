@@ -420,7 +420,25 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
           return true;
         });
 
-        return jsonResponse(buildListResponse(filtered));
+        return jsonResponse(
+          buildListResponse(filtered, {
+            summary: {
+              total: all.length,
+              pending: all.filter((r) => r.review_status === 'PENDING').length,
+              under_review: all.filter((r) => r.review_status === 'UNDER_REVIEW').length,
+              cleared: all.filter((r) => r.review_status === 'CLEARED').length,
+              warning_issued: all.filter((r) => r.review_status === 'WARNING_ISSUED').length,
+              violation_confirmed: all.filter((r) => r.review_status === 'VIOLATION_CONFIRMED').length,
+              by_status: {
+                PENDING: all.filter((r) => r.review_status === 'PENDING').length,
+                UNDER_REVIEW: all.filter((r) => r.review_status === 'UNDER_REVIEW').length,
+                CLEARED: all.filter((r) => r.review_status === 'CLEARED').length,
+                WARNING_ISSUED: all.filter((r) => r.review_status === 'WARNING_ISSUED').length,
+                VIOLATION_CONFIRMED: all.filter((r) => r.review_status === 'VIOLATION_CONFIRMED').length,
+              },
+            },
+          }),
+        );
       }
       return jsonResponse({ detail: 'Not found' }, 404);
     });
@@ -439,6 +457,11 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
     await waitFor(() => expect(requestedUrls).toHaveLength(3));
     expect(requestedUrls[2]).toContain('search=Ada');
     expect(screen.getByText('Active filters:')).toBeInTheDocument();
+    // Global summary card remains independent of active filters (total=2 vs filtered=1)
+    const summaryDuringSearch = screen.getByLabelText('Integrity review summary');
+    expect(within(summaryDuringSearch).getByText('Total Reviews')).toBeInTheDocument();
+    expect(within(summaryDuringSearch).getByText('2')).toBeInTheDocument();
+    expect(screen.getByText(/Showing/i)).toHaveTextContent('Showing 1 of 1 matching review');
 
     // Status filter
     await user.selectOptions(screen.getByLabelText('Review Status'), 'PENDING');
@@ -455,13 +478,14 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
     await waitFor(() => expect(requestedUrls).toHaveLength(6));
     expect(requestedUrls[5]).toContain('signal_category=CAMERA');
 
-    // Event type filter causing filtered-empty state
+    // Event type filter causing filtered-empty state while summary remains global
     await user.selectOptions(screen.getByLabelText('Event Type'), 'WINDOW_BLUR');
     await waitFor(() => expect(requestedUrls).toHaveLength(7));
     expect(requestedUrls[6]).toContain('event_type=WINDOW_BLUR');
     expect(
       await screen.findByText('No integrity reviews match your active filters.'),
     ).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Integrity review summary')).getByText('2')).toBeInTheDocument();
 
     // Clear Filters resets URL and reloads full queue
     await user.click(screen.getByRole('button', { name: 'Clear Filters' }));

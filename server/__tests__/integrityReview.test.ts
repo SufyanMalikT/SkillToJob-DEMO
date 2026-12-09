@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApiApp } from '../app.ts';
 import {
@@ -595,12 +597,14 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
       expect(page2.data.next).toBeNull();
       expect(page2.data.results[0].attempt_id).toBe(attempt1);
 
-      // Filter by assessment_id
+      // Filter by assessment_id (filtered count=1 while global summary stays 3)
       const byAssessment = await api<AdminReviewQueueResponse>(
         `/api/v1/admin/integrity-reviews/?assessment_id=${reqAssessmentA}`,
         { token: adminToken },
       );
       expect(byAssessment.data.count).toBe(1);
+      expect(byAssessment.data.summary.total).toBe(3);
+      expect(byAssessment.data.summary.pending).toBe(3);
       expect(byAssessment.data.results[0].attempt_id).toBe(attempt1);
 
       // Filter by signal_category=BROWSER or event_type=TAB_HIDDEN
@@ -609,6 +613,7 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
         { token: adminToken },
       );
       expect(byBrowser.data.count).toBe(1);
+      expect(byBrowser.data.summary.total).toBe(3);
       expect(byBrowser.data.results[0].attempt_id).toBe(attempt1);
 
       const byEventType = await api<AdminReviewQueueResponse>(
@@ -616,6 +621,7 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
         { token: adminToken },
       );
       expect(byEventType.data.count).toBe(1);
+      expect(byEventType.data.summary.total).toBe(3);
       expect(byEventType.data.results[0].attempt_id).toBe(attempt1);
 
       // Filter by search (candidate name / email / assessment title)
@@ -624,6 +630,7 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
         { token: adminToken },
       );
       expect(byCandidate.data.count).toBe(1);
+      expect(byCandidate.data.summary.total).toBe(3);
       expect(byCandidate.data.results[0].attempt_id).toBe(attempt2);
 
       const byTitle = await api<AdminReviewQueueResponse>(
@@ -631,7 +638,18 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
         { token: adminToken },
       );
       expect(byTitle.data.count).toBe(1);
+      expect(byTitle.data.summary.total).toBe(3);
       expect(byTitle.data.results[0].attempt_id).toBe(attempt1);
+
+      // Filter by status returning 0 matches keeps global summary counts intact
+      const byCleared = await api<AdminReviewQueueResponse>(
+        '/api/v1/admin/integrity-reviews/?status=CLEARED',
+        { token: adminToken },
+      );
+      expect(byCleared.data.count).toBe(0);
+      expect(byCleared.data.results).toEqual([]);
+      expect(byCleared.data.summary.total).toBe(3);
+      expect(byCleared.data.summary.pending).toBe(3);
     });
 
     it('returns detailed attempt integrity timeline, lifecycle timestamps, counts, and zero answer leakage', async () => {
@@ -878,6 +896,35 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
       expect(empPassport.rawText).not.toContain('integrity_review_status');
       expect(empPassport.rawText).not.toContain('integrity_event_count');
       expect(empPassport.rawText).not.toContain('camera_interrupted_at');
+    });
+  });
+
+  describe('5. README & Repository Documentation Accuracy', () => {
+    it('documents actual package.json commands, stack, integrity workflow, and in-memory limitations', () => {
+      const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+      const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+      const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+        scripts: Record<string, string>;
+      };
+
+      for (const scriptName of Object.keys(pkg.scripts)) {
+        const expectedCmd =
+          scriptName === 'test' ? 'npm test' : `npm run ${scriptName}`;
+        expect(readme).toContain(expectedCmd);
+      }
+
+      expect(readme).toContain('React 19');
+      expect(readme).toContain('Express 5');
+      expect(readme).toContain('TypeScript');
+      expect(readme).toContain('CANDIDATE');
+      expect(readme).toContain('EMPLOYER');
+      expect(readme).toContain('ADMIN');
+      expect(readme).toContain('Skill Passport');
+      expect(readme).toContain('Admin Integrity Review Queue');
+      expect(readme).toContain('in-memory');
+      expect(readme).toContain('lost whenever the server restarts');
+      expect(readme).not.toContain('Django 6.1');
+      expect(readme).not.toContain('Python 3.14');
     });
   });
 });

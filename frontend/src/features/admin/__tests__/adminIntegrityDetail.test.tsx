@@ -435,7 +435,13 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
       name: /Ada Lovelace — Systems Architecture Practicum/i,
     });
 
-    // Overview fields
+    // Overview fields & corrected wording (no identity-verification claim)
+    expect(
+      screen.getByText(
+        'Server-recorded attempt context, assessment configuration, and current review status.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Server-verified session identity/i)).not.toBeInTheDocument();
     expect(screen.getByText('ada@skilltojob.dev')).toBeInTheDocument();
     expect(screen.getByText('att-required-101')).toBeInTheDocument();
     expect(screen.getByText(/Attempt #1 of 2/i)).toBeInTheDocument();
@@ -483,13 +489,17 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
       expect(item).toHaveTextContent(expectedOrder[index]);
     });
 
-    // Safe metadata & trust level distinction
+    // Safe metadata & trust level distinction (confidence must NOT be rendered)
     expect(within(items[0]).getByText('SERVER_AUTHORITATIVE')).toBeInTheDocument();
     expect(within(items[2]).getByText('CLIENT_OBSERVATION')).toBeInTheDocument();
     expect(within(items[2]).getByText('12.0s')).toBeInTheDocument();
     expect(within(items[3]).getByText('Device unplugged')).toBeInTheDocument();
     expect(within(items[3]).getByText('mediapipe')).toBeInTheDocument();
-    expect(within(items[4]).getByText('91%')).toBeInTheDocument();
+    expect(within(items[4]).getByText('Permission revoked')).toBeInTheDocument();
+    expect(within(items[4]).getByText('Face count:')).toBeInTheDocument();
+    expect(within(items[4]).getByText('0')).toBeInTheDocument();
+    expect(screen.queryByText(/Detector confidence/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('91%')).not.toBeInTheDocument();
 
     // Timeline filter toggles
     await user.click(screen.getByRole('button', { name: /Server Lifecycle \(3\)/i }));
