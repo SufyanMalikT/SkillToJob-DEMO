@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
@@ -5,6 +6,7 @@ import {
   findIntegrityReviewByAttemptId,
   getIntegrityEventsForAttempt,
   getIntegrityReviewAuditLogsForAttempt,
+  nowIso,
   resolveCameraPolicy,
   store,
   summarizeAttemptIntegrityEvents,
@@ -14,6 +16,7 @@ import {
   type CameraPolicy,
   type IntegrityEventCategory,
   type IntegrityEventType,
+  type IntegrityReviewAuditAction,
   type IntegrityReviewAuditRecord,
   type IntegrityReviewRecord,
   type IntegrityReviewStatus,
@@ -31,6 +34,27 @@ const VALID_REVIEW_STATUSES = new Set<IntegrityReviewStatus>([
   'WARNING_ISSUED',
   'VIOLATION_CONFIRMED',
 ]);
+
+const VALID_DECISION_TARGET_STATUSES = new Set<IntegrityReviewStatus>([
+  'UNDER_REVIEW',
+  'CLEARED',
+  'WARNING_ISSUED',
+  'VIOLATION_CONFIRMED',
+]);
+
+const VALID_STATUS_TRANSITIONS: Record<
+  IntegrityReviewStatus,
+  ReadonlySet<IntegrityReviewStatus>
+> = {
+  PENDING: new Set(['UNDER_REVIEW', 'CLEARED', 'WARNING_ISSUED', 'VIOLATION_CONFIRMED']),
+  UNDER_REVIEW: new Set(['CLEARED', 'WARNING_ISSUED', 'VIOLATION_CONFIRMED']),
+  CLEARED: new Set([]),
+  WARNING_ISSUED: new Set([]),
+  VIOLATION_CONFIRMED: new Set([]),
+};
+
+const MIN_RATIONALE_LENGTH = 5;
+const MAX_RATIONALE_LENGTH = 2000;
 
 const VALID_CAMERA_POLICIES = new Set<CameraPolicy>(['OPTIONAL', 'REQUIRED']);
 const VALID_SIGNAL_CATEGORIES = new Set<IntegrityEventCategory>(['BROWSER', 'CAMERA']);
@@ -708,6 +732,152 @@ integrityReviewRouter.get(
       events: events.map(serializeIntegrityEventForAdmin),
       lifecycle_events: lifecycleEvents,
       audit_history: auditHistory,
+    });
+  },
+);
+
+/**
+ * POST /api/v1/admin/integrity-reviews/:attemptId/decision/
+ *
+ * Submits an administrator decision or status transition for an integrity review.
+ * Records an immutable audit log entry and updates review metadata.
+ * Does not mutate scores, attempts, submissions, or skill evidence.
+ */
+integrityReviewRouter.post(
+  ['/admin/integrity-reviews/:attemptId/decision/', '/admin/integrity-reviews/:attemptId/decision'],
+  requireAuth,
+  requireRole('ADMIN'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const attemptId = String(req.params.attemptId || '').trim();
+    if (!attemptId) {
+      res.status(404).json({ detail: 'Assessment attempt not found.' });
+      return;
+    }
+
+    const review = findIntegrityReviewByAttemptId(attemptId);
+    if (!review) {
+      res.status(404).json({ detail: 'Integrity review not found for this attempt.' });
+      return;
+    }
+
+    if (
+      review.status === 'CLEARED' ||
+      review.status === 'WARNING_ISSUED' ||
+      review.status === 'VIOLATION_CONFIRMED'
+    ) {
+      res.status(400).json({
+        detail: `Cannot change review status once a final decision (${review.status}) has been recorded.`,
+      });
+      return;
+    }
+
+    const adminUser = req.user;
+    if (!adminUser) {
+      res.status(401).json({ detail: 'Authentication required.' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+
+    if (!body) {
+      res.status(400).json({ detail: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const errors: Record<string, string[]> = {};
+
+    if (body.status === undefined || typeof body.status !== 'string') {
+      errors.status = [
+        'Status is required and must be one of: UNDER_REVIEW, CLEARED, WARNING_ISSUED, VIOLATION_CONFIRMED.',
+      ];
+    } else if (!VALID_DECISION_TARGET_STATUSES.has(body.status as IntegrityReviewStatus)) {
+      errors.status = [
+        'Status must be one of: UNDER_REVIEW, CLEARED, WARNING_ISSUED, VIOLATION_CONFIRMED.',
+      ];
+    }
+
+    let trimmedRationale = '';
+    if (body.rationale === undefined || typeof body.rationale !== 'string') {
+      errors.rationale = ['Rationale is required and must be a string.'];
+    } else {
+      trimmedRationale = body.rationale.trim();
+      if (!trimmedRationale) {
+        errors.rationale = ['Rationale cannot be blank.'];
+      } else if (trimmedRationale.length < MIN_RATIONALE_LENGTH) {
+        errors.rationale = [`Rationale must be at least ${MIN_RATIONALE_LENGTH} characters.`];
+      } else if (trimmedRationale.length > MAX_RATIONALE_LENGTH) {
+        errors.rationale = [`Rationale cannot exceed ${MAX_RATIONALE_LENGTH} characters.`];
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json(errors);
+      return;
+    }
+
+    const targetStatus = body.status as IntegrityReviewStatus;
+    const allowedNext = VALID_STATUS_TRANSITIONS[review.status];
+
+    if (!allowedNext || !allowedNext.has(targetStatus)) {
+      if (
+        review.status === 'CLEARED' ||
+        review.status === 'WARNING_ISSUED' ||
+        review.status === 'VIOLATION_CONFIRMED'
+      ) {
+        res.status(400).json({
+          detail: `Cannot change review status once a final decision (${review.status}) has been recorded.`,
+        });
+        return;
+      }
+      res.status(400).json({
+        detail: `Cannot transition review from ${review.status} to ${targetStatus}.`,
+      });
+      return;
+    }
+
+    const timestamp = nowIso();
+    const previousStatus = review.status;
+    const previousUpdatedAt = review.updated_at;
+    const previousDecisionAt = review.latest_decision_at;
+    const previousReviewerId = review.reviewer_id;
+
+    const action: IntegrityReviewAuditAction =
+      targetStatus === 'UNDER_REVIEW' ? 'STATUS_CHANGED' : 'DECISION_RECORDED';
+
+    const auditEntry: IntegrityReviewAuditRecord = {
+      id: randomUUID(),
+      review_id: review.id,
+      attempt_id: review.attempt_id,
+      admin_id: adminUser.id,
+      action,
+      previous_status: previousStatus,
+      new_status: targetStatus,
+      explanation: trimmedRationale,
+      created_at: timestamp,
+    };
+
+    try {
+      store.integrityReviewAuditLogs.set(auditEntry.id, auditEntry);
+      review.status = targetStatus;
+      review.reviewer_id = adminUser.id;
+      review.latest_decision_at = timestamp;
+      review.updated_at = timestamp;
+    } catch (err) {
+      store.integrityReviewAuditLogs.delete(auditEntry.id);
+      review.status = previousStatus;
+      review.reviewer_id = previousReviewerId;
+      review.latest_decision_at = previousDecisionAt;
+      review.updated_at = previousUpdatedAt;
+      throw err;
+    }
+
+    res.status(200).json({
+      ...serializeIntegrityReview(review),
+      review: serializeIntegrityReview(review),
+      audit_entry: serializeAuditLogEntry(auditEntry),
     });
   },
 );

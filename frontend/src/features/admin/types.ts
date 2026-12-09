@@ -429,7 +429,7 @@ export interface AdminIntegrityReviewAuditEntry {
   review_id: string;
   attempt_id: string;
   admin_id: string | null;
-  action: 'REVIEW_CREATED' | 'STATUS_CHANGED';
+  action: 'REVIEW_CREATED' | 'STATUS_CHANGED' | 'DECISION_RECORDED';
   previous_status: IntegrityReviewStatus | null;
   new_status: IntegrityReviewStatus;
   explanation: string;

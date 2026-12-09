@@ -279,8 +279,12 @@ function buildUnifiedTimeline(
   return combined;
 }
 
-function formatAuditActionLabel(action: 'REVIEW_CREATED' | 'STATUS_CHANGED'): string {
-  return action === 'REVIEW_CREATED' ? 'Review Record Created' : 'Status Updated';
+function formatAuditActionLabel(
+  action: 'REVIEW_CREATED' | 'STATUS_CHANGED' | 'DECISION_RECORDED',
+): string {
+  if (action === 'REVIEW_CREATED') return 'Review Record Created';
+  if (action === 'DECISION_RECORDED') return 'Decision Recorded';
+  return 'Status Updated';
 }
 
 export function AdminIntegrityDetailPage() {

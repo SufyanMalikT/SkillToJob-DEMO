@@ -927,4 +927,439 @@ describe('Admin Integrity Review — Milestone 1 Backend Foundation', () => {
       expect(readme).not.toContain('Python 3.14');
     });
   });
+
+  describe('6. Milestone 4A Backend Administrator Review Decisions', () => {
+    it('enforces authentication and ADMIN-only authorization on POST /api/v1/admin/integrity-reviews/:attemptId/decision/', async () => {
+      const { assessmentId } = await createRequiredAssessment('Decision Auth Check');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      const decisionPath = `/api/v1/admin/integrity-reviews/${attemptId}/decision/`;
+      const validPayload = { status: 'UNDER_REVIEW', rationale: 'Commencing investigation.' };
+
+      // Unauthenticated -> 401
+      const unauth = await api(decisionPath, { method: 'POST', body: JSON.stringify(validPayload) });
+      expect(unauth.status).toBe(401);
+
+      // CANDIDATE -> 403
+      const cand = await api(decisionPath, { method: 'POST', token: candidateToken, body: JSON.stringify(validPayload) });
+      expect(cand.status).toBe(403);
+
+      // EMPLOYER -> 403
+      const emp = await api(decisionPath, { method: 'POST', token: employerToken, body: JSON.stringify(validPayload) });
+      expect(emp.status).toBe(403);
+
+      // ADMIN -> 200
+      const adm = await api(decisionPath, { method: 'POST', token: adminToken, body: JSON.stringify(validPayload) });
+      expect(adm.status).toBe(200);
+    });
+
+    it('returns 404 when the attempt or review does not exist', async () => {
+      const missingAttemptRes = await api(
+        '/api/v1/admin/integrity-reviews/nonexistent-attempt-id/decision/',
+        {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'Valid rationale here.' }),
+        },
+      );
+      expect(missingAttemptRes.status).toBe(404);
+
+      // Attempt exists, but no integrity review exists for it
+      const { assessmentId } = await createRequiredAssessment('No Review Check');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      expect(findIntegrityReviewByAttemptId(attemptId)).toBeUndefined();
+
+      const noReviewRes = await api(`/api/v1/admin/integrity-reviews/${attemptId}/decision/`, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'Valid rationale here.' }),
+      });
+      expect(noReviewRes.status).toBe(404);
+    });
+
+    it('validates request payload and rejects invalid statuses or malformed rationale without creating audit entries', async () => {
+      const { assessmentId } = await createRequiredAssessment('Validation Check');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      const decisionPath = `/api/v1/admin/integrity-reviews/${attemptId}/decision/`;
+      const initialAuditCount = getIntegrityReviewAuditLogsForAttempt(attemptId).length;
+      expect(initialAuditCount).toBe(1); // REVIEW_CREATED only
+
+      // Missing or non-object body
+      const emptyBody = await api(decisionPath, { method: 'POST', token: adminToken });
+      expect(emptyBody.status).toBe(400);
+
+      // Missing status
+      const noStatus = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ rationale: 'Valid rationale here.' }),
+      });
+      expect(noStatus.status).toBe(400);
+
+      // Invalid status (e.g. BOGUS, PENDING)
+      const bogusStatus = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'BOGUS', rationale: 'Valid rationale here.' }),
+      });
+      expect(bogusStatus.status).toBe(400);
+
+      const pendingStatus = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'PENDING', rationale: 'Valid rationale here.' }),
+      });
+      expect(pendingStatus.status).toBe(400);
+
+      // Missing rationale
+      const noRationale = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW' }),
+      });
+      expect(noRationale.status).toBe(400);
+
+      // Non-string rationale
+      const numRationale = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 12345 }),
+      });
+      expect(numRationale.status).toBe(400);
+
+      // Empty or whitespace-only rationale
+      const blankRationale = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: '    ' }),
+      });
+      expect(blankRationale.status).toBe(400);
+
+      // Too short (< 5 chars)
+      const shortRationale = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'ok' }),
+      });
+      expect(shortRationale.status).toBe(400);
+
+      // Too long (> 2000 chars)
+      const longRationale = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'a'.repeat(2001) }),
+      });
+      expect(longRationale.status).toBe(400);
+
+      // Assert no audit entry created for any failed validation
+      expect(getIntegrityReviewAuditLogsForAttempt(attemptId)).toHaveLength(initialAuditCount);
+      expect(findIntegrityReviewByAttemptId(attemptId)?.status).toBe('PENDING');
+    });
+
+    it('processes valid PENDING -> UNDER_REVIEW -> CLEARED workflow and validates audit log entries', async () => {
+      const { assessmentId } = await createRequiredAssessment('Workflow A');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      const decisionPath = `/api/v1/admin/integrity-reviews/${attemptId}/decision/`;
+      const adminUser = Array.from(store.users.values()).find((u) => u.email === 'admin@skilltojob.dev')!;
+
+      // 1. PENDING -> UNDER_REVIEW
+      const step1Res = await api<{
+        status: string;
+        review: { status: string; reviewer_id: string; latest_decision_at: string };
+        audit_entry: { action: string; previous_status: string; new_status: string; explanation: string; admin_id: string };
+      }>(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'Reviewer taking ownership for investigation.' }),
+      });
+
+      expect(step1Res.status).toBe(200);
+      expect(step1Res.data.status).toBe('UNDER_REVIEW');
+      expect(step1Res.data.review.status).toBe('UNDER_REVIEW');
+      expect(step1Res.data.review.reviewer_id).toBe(adminUser.id);
+      expect(step1Res.data.audit_entry.action).toBe('STATUS_CHANGED');
+      expect(step1Res.data.audit_entry.previous_status).toBe('PENDING');
+      expect(step1Res.data.audit_entry.new_status).toBe('UNDER_REVIEW');
+      expect(step1Res.data.audit_entry.explanation).toBe('Reviewer taking ownership for investigation.');
+      expect(step1Res.data.audit_entry.admin_id).toBe(adminUser.id);
+
+      const logsStep1 = getIntegrityReviewAuditLogsForAttempt(attemptId);
+      expect(logsStep1).toHaveLength(2); // REVIEW_CREATED + STATUS_CHANGED
+      expect(logsStep1[1].action).toBe('STATUS_CHANGED');
+      expect(logsStep1[1].new_status).toBe('UNDER_REVIEW');
+
+      // 2. UNDER_REVIEW -> CLEARED
+      const step2Res = await api<{
+        status: string;
+        review: { status: string; reviewer_id: string; latest_decision_at: string };
+        audit_entry: { action: string; previous_status: string; new_status: string; explanation: string; admin_id: string };
+      }>(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'CLEARED', rationale: 'Brief peripheral disconnection verified as benign.' }),
+      });
+
+      expect(step2Res.status).toBe(200);
+      expect(step2Res.data.status).toBe('CLEARED');
+      expect(step2Res.data.review.status).toBe('CLEARED');
+      expect(step2Res.data.review.reviewer_id).toBe(adminUser.id);
+      expect(step2Res.data.audit_entry.action).toBe('DECISION_RECORDED');
+      expect(step2Res.data.audit_entry.previous_status).toBe('UNDER_REVIEW');
+      expect(step2Res.data.audit_entry.new_status).toBe('CLEARED');
+      expect(step2Res.data.audit_entry.explanation).toBe('Brief peripheral disconnection verified as benign.');
+
+      const logsStep2 = getIntegrityReviewAuditLogsForAttempt(attemptId);
+      expect(logsStep2).toHaveLength(3); // REVIEW_CREATED + STATUS_CHANGED + DECISION_RECORDED
+    });
+
+    it('supports direct transitions from PENDING to WARNING_ISSUED and VIOLATION_CONFIRMED', async () => {
+      // Direct PENDING -> WARNING_ISSUED
+      const { assessmentId: assessWarn } = await createRequiredAssessment('Direct Warn Assessment');
+      const attemptWarn = await startAttempt(candidateToken, assessWarn);
+      await postIntegrityEvent(candidateToken, attemptWarn, 'CAMERA_DISCONNECTED');
+
+      const warnRes = await api<{ status: string }>(
+        `/api/v1/admin/integrity-reviews/${attemptWarn}/decision/`,
+        {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({ status: 'WARNING_ISSUED', rationale: 'Direct warning issued for window blur.' }),
+        },
+      );
+      expect(warnRes.status).toBe(200);
+      expect(warnRes.data.status).toBe('WARNING_ISSUED');
+
+      const warnAudit = getIntegrityReviewAuditLogsForAttempt(attemptWarn);
+      expect(warnAudit).toHaveLength(2);
+      expect(warnAudit[1].previous_status).toBe('PENDING');
+      expect(warnAudit[1].new_status).toBe('WARNING_ISSUED');
+      expect(warnAudit[1].action).toBe('DECISION_RECORDED');
+
+      // Direct PENDING -> VIOLATION_CONFIRMED
+      const { assessmentId: assessViol } = await createRequiredAssessment('Direct Viol Assessment');
+      const attemptViol = await startAttempt(candidateToken, assessViol);
+      await postIntegrityEvent(candidateToken, attemptViol, 'CAMERA_DISCONNECTED');
+
+      const violRes = await api<{ status: string }>(
+        `/api/v1/admin/integrity-reviews/${attemptViol}/decision/`,
+        {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({ status: 'VIOLATION_CONFIRMED', rationale: 'Repeated prolonged disconnections confirmed.' }),
+        },
+      );
+      expect(violRes.status).toBe(200);
+      expect(violRes.data.status).toBe('VIOLATION_CONFIRMED');
+
+      const violAudit = getIntegrityReviewAuditLogsForAttempt(attemptViol);
+      expect(violAudit).toHaveLength(2);
+      expect(violAudit[1].previous_status).toBe('PENDING');
+      expect(violAudit[1].new_status).toBe('VIOLATION_CONFIRMED');
+      expect(violAudit[1].action).toBe('DECISION_RECORDED');
+    });
+
+    it('rejects invalid transitions and prevents changes once in final statuses (CLEARED, WARNING_ISSUED, VIOLATION_CONFIRMED)', async () => {
+      const { assessmentId } = await createRequiredAssessment('Transition Guard Assessment');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      const decisionPath = `/api/v1/admin/integrity-reviews/${attemptId}/decision/`;
+
+      // In PENDING: transition to PENDING is invalid
+      const pendingToPending = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'PENDING', rationale: 'Cannot transition to same status.' }),
+      });
+      expect(pendingToPending.status).toBe(400);
+
+      // Move to UNDER_REVIEW
+      await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'Entering under review.' }),
+      });
+
+      // In UNDER_REVIEW: cannot transition back to PENDING or UNDER_REVIEW
+      const underToPending = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'PENDING', rationale: 'Cannot move backward to PENDING.' }),
+      });
+      expect(underToPending.status).toBe(400);
+
+      const underToUnder = await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'UNDER_REVIEW', rationale: 'Already under review.' }),
+      });
+      expect(underToUnder.status).toBe(400);
+
+      // Move to CLEARED (final status)
+      await api(decisionPath, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({ status: 'CLEARED', rationale: 'Clearing attempt.' }),
+      });
+
+      // Once CLEARED: cannot change to any other status
+      for (const next of ['PENDING', 'UNDER_REVIEW', 'WARNING_ISSUED', 'VIOLATION_CONFIRMED']) {
+        const res = await api(decisionPath, {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({ status: next, rationale: `Attempting transition to ${next}.` }),
+        });
+        expect(res.status).toBe(400);
+        expect(res.data.detail).toContain('Cannot change review status once a final decision');
+      }
+
+      // Review remains CLEARED with exactly 3 audit entries (CREATED, UNDER_REVIEW, CLEARED)
+      expect(findIntegrityReviewByAttemptId(attemptId)?.status).toBe('CLEARED');
+      expect(getIntegrityReviewAuditLogsForAttempt(attemptId)).toHaveLength(3);
+    });
+
+    it('enforces server-side administrator identity and timestamps ignoring spoofed payload fields', async () => {
+      const { assessmentId } = await createRequiredAssessment('Spoofing Protection Assessment');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      const adminUser = Array.from(store.users.values()).find((u) => u.email === 'admin@skilltojob.dev')!;
+      const beforeTime = new Date(Date.now() - 1000).toISOString();
+
+      const spoofRes = await api<{
+        review: { reviewer_id: string; latest_decision_at: string };
+        audit_entry: { id: string; admin_id: string; created_at: string };
+      }>(`/api/v1/admin/integrity-reviews/${attemptId}/decision/`, {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({
+          status: 'CLEARED',
+          rationale: 'Legitimate explanation provided by admin.',
+          admin_id: 'spoofed-admin-uuid-9999',
+          reviewer_id: 'spoofed-reviewer-uuid-8888',
+          id: 'spoofed-audit-entry-id',
+          created_at: '1999-01-01T00:00:00Z',
+          timestamp: '1999-01-01T00:00:00Z',
+        }),
+      });
+
+      expect(spoofRes.status).toBe(200);
+
+      // Reviewer ID and audit admin_id come from authenticated server identity
+      expect(spoofRes.data.review.reviewer_id).toBe(adminUser.id);
+      expect(spoofRes.data.review.reviewer_id).not.toBe('spoofed-reviewer-uuid-8888');
+      expect(spoofRes.data.audit_entry.admin_id).toBe(adminUser.id);
+      expect(spoofRes.data.audit_entry.admin_id).not.toBe('spoofed-admin-uuid-9999');
+
+      // Audit ID is freshly generated
+      expect(spoofRes.data.audit_entry.id).not.toBe('spoofed-audit-entry-id');
+
+      // Server timestamps are used
+      expect(spoofRes.data.audit_entry.created_at).not.toBe('1999-01-01T00:00:00Z');
+      expect(Date.parse(spoofRes.data.audit_entry.created_at)).toBeGreaterThanOrEqual(Date.parse(beforeTime));
+      expect(Date.parse(spoofRes.data.review.latest_decision_at)).toBeGreaterThanOrEqual(Date.parse(beforeTime));
+    });
+
+    it('does not mutate assessment scores, submissions, or candidate Skill Passport evidence and isolates employers', async () => {
+      const { assessmentId, mcqTaskId, shortTaskId, correctOptionId } =
+        await createRequiredAssessment('Score & Passport Isolation Assessment');
+      const attemptId = await startAttempt(candidateToken, assessmentId);
+
+      await api(`/api/v1/attempts/${attemptId}/responses/`, {
+        method: 'POST',
+        token: candidateToken,
+        body: JSON.stringify({ task_id: mcqTaskId, selected_option_id: correctOptionId }),
+      });
+      await api(`/api/v1/attempts/${attemptId}/responses/`, {
+        method: 'POST',
+        token: candidateToken,
+        body: JSON.stringify({ task_id: shortTaskId, response_text: 'Well-crafted answer.' }),
+      });
+
+      await postIntegrityEvent(candidateToken, attemptId, 'CAMERA_DISCONNECTED');
+
+      // Submit attempt
+      const submitRes = await api<{ id: string; status: string }>(
+        `/api/v1/attempts/${attemptId}/submit/`,
+        { method: 'POST', token: candidateToken },
+      );
+      expect(submitRes.status).toBe(201);
+      const submissionId = submitRes.data.id;
+
+      // Evaluate and pass submission
+      const evalRes = await api<{ status: string; passed: boolean; final_score: number }>(
+        `/api/v1/admin/submissions/${submissionId}/evaluate/`,
+        {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({
+            overall_feedback: 'Evaluator assessment comments.',
+            direct_task_scores: [{ task_id: shortTaskId, score: 10 }],
+          }),
+        },
+      );
+      expect(evalRes.status).toBe(200);
+      expect(evalRes.data.passed).toBe(true);
+
+      const candidateUser = Array.from(store.users.values()).find((u) => u.email === 'candidate@skilltojob.dev')!;
+      const initialEvidenceCount = Array.from(store.skillEvidence.values()).filter(
+        (e) => e.candidate_id === candidateUser.id,
+      ).length;
+      expect(initialEvidenceCount).toBeGreaterThan(0);
+
+      // Now record a VIOLATION_CONFIRMED review decision
+      const decisionRes = await api(
+        `/api/v1/admin/integrity-reviews/${attemptId}/decision/`,
+        {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({
+            status: 'VIOLATION_CONFIRMED',
+            rationale: 'Review decision confirmed policy breach after verification.',
+          }),
+        },
+      );
+      expect(decisionRes.status).toBe(200);
+
+      // Submission status, score, and passed status remain UNCHANGED
+      const submissionAfter = store.submissions.get(submissionId)!;
+      expect(submissionAfter.status).toBe('EVALUATED');
+      expect(submissionAfter.passed).toBe(true);
+      expect(submissionAfter.final_score).toBe(20);
+
+      // Skill Passport evidence is NOT revoked or modified
+      const evidenceAfter = Array.from(store.skillEvidence.values()).filter(
+        (e) => e.candidate_id === candidateUser.id,
+      ).length;
+      expect(evidenceAfter).toBe(initialEvidenceCount);
+
+      // Detail endpoint still strictly excludes candidate answer and evaluator feedback leakage
+      const detailRes = await api<{ review_status: string }>(
+        `/api/v1/admin/attempts/${attemptId}/integrity/`,
+        { token: adminToken },
+      );
+      expect(detailRes.status).toBe(200);
+      expect(detailRes.data.review_status).toBe('VIOLATION_CONFIRMED');
+      expect(detailRes.rawText).not.toContain('Well-crafted answer.');
+      expect(detailRes.rawText).not.toContain('Evaluator assessment comments.');
+
+      // Employer endpoints remain completely isolated
+      const empDiscovery = await api(`/api/v1/employer/candidates/`, { token: employerToken });
+      expect(empDiscovery.status).toBe(200);
+      expect(empDiscovery.rawText).not.toContain('VIOLATION_CONFIRMED');
+      expect(empDiscovery.rawText).not.toContain('Review decision confirmed policy breach');
+
+      const empPassport = await api(`/api/v1/employer/candidates/${candidateUser.id}/passport/`, {
+        token: employerToken,
+      });
+      expect(empPassport.status).toBe(200);
+      expect(empPassport.rawText).not.toContain('VIOLATION_CONFIRMED');
+      expect(empPassport.rawText).not.toContain('Review decision confirmed policy breach');
+    });
+  });
 });
