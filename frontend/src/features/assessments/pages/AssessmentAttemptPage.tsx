@@ -12,11 +12,13 @@ import {
   getAttemptTasks,
   getCandidateAssessment,
   getCandidateAttempt,
+  getCandidateAttemptIntegrityReview,
   listCandidateAttempts,
   saveAttemptResponse,
   submitAssessmentAttempt,
 } from '../assessmentsApi';
 import { DifficultyBadge, TaskTypeBadge } from '../components/AssessmentBadges';
+import { CandidateIntegrityReviewCard } from '../components/CandidateIntegrityReviewCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IntegrityMonitorPanel } from '../components/IntegrityMonitorPanel';
 import { SubmissionSummaryCard } from '../components/SubmissionSummaryCard';
@@ -28,6 +30,7 @@ import type {
   AttemptResponse,
   CameraPolicy,
   CandidateAssessmentDetail,
+  CandidateIntegrityReview,
   CandidateTask,
 } from '../types';
 
@@ -96,6 +99,36 @@ export function AssessmentAttemptPage() {
 
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+
+  const [integrityReview, setIntegrityReview] = useState<CandidateIntegrityReview | null>(null);
+  const [integrityReviewLoading, setIntegrityReviewLoading] = useState(false);
+  const [integrityReviewError, setIntegrityReviewError] = useState<string | null>(null);
+
+  const loadIntegrityReview = useCallback(async (targetAttemptId: string, isCancelled?: () => boolean) => {
+    setIntegrityReviewLoading(true);
+    setIntegrityReviewError(null);
+    try {
+      const reviewData = await getCandidateAttemptIntegrityReview(targetAttemptId);
+      if (isCancelled?.()) {
+        return;
+      }
+      setIntegrityReview(reviewData);
+    } catch (err) {
+      if (isCancelled?.()) {
+        return;
+      }
+      setIntegrityReview(null);
+      if (err instanceof AuthApiError) {
+        setIntegrityReviewError(err.message);
+      } else {
+        setIntegrityReviewError('Unable to load integrity review status.');
+      }
+    } finally {
+      if (!isCancelled?.()) {
+        setIntegrityReviewLoading(false);
+      }
+    }
+  }, []);
 
   const hydrateAttemptData = useCallback(
     (
@@ -182,6 +215,8 @@ export function AssessmentAttemptPage() {
           setAttempt(null);
           setTasks([]);
           setSubmission(null);
+          setIntegrityReview(null);
+          setIntegrityReviewError(null);
         } else {
           let loadedTasks: CandidateTask[] = [];
           const attemptHasTimeLeft =
@@ -207,6 +242,12 @@ export function AssessmentAttemptPage() {
 
           setError(null);
           hydrateAttemptData(loadedAssessment, loadedAttempt, loadedTasks);
+          if (!attemptHasTimeLeft || Boolean(loadedAttempt.integrity_review_required)) {
+            void loadIntegrityReview(loadedAttempt.id, () => !active);
+          } else {
+            setIntegrityReview(null);
+            setIntegrityReviewError(null);
+          }
         }
       } catch (err) {
         if (!active) {
@@ -228,7 +269,7 @@ export function AssessmentAttemptPage() {
     return () => {
       active = false;
     };
-  }, [assessmentId, routeAttemptId, hydrateAttemptData]);
+  }, [assessmentId, routeAttemptId, hydrateAttemptData, loadIntegrityReview]);
 
   const isSubmitted = attempt?.status === 'SUBMITTED' || submission !== null;
   const isExpired =
@@ -426,6 +467,7 @@ export function AssessmentAttemptPage() {
       setDraftsByTaskId(syncedDrafts);
       setRemainingSeconds(0);
       setSubmitDialogOpen(false);
+      void loadIntegrityReview(attempt.id);
     } catch (err) {
       setSubmitDialogOpen(false);
       if (err instanceof AuthApiError) {
@@ -665,6 +707,17 @@ export function AssessmentAttemptPage() {
           resolvedDisclosureStatus={resolvedDisclosureStatus}
           resultsDisclosed={resultsDisclosed}
           formattedSubmittedAt={formatSubmissionTimestamp(submission.submitted_at)}
+        />
+      )}
+
+      {(isReadOnly || integrityReview?.has_review || Boolean(integrityReviewError)) && (
+        <CandidateIntegrityReviewCard
+          review={integrityReview}
+          loading={integrityReviewLoading}
+          error={integrityReviewError}
+          fallbackAssessmentTitle={resolvedTitle}
+          fallbackAttemptNumber={attempt.attempt_number}
+          onRetry={() => void loadIntegrityReview(attempt.id)}
         />
       )}
 

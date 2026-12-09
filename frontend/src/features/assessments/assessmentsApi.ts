@@ -12,6 +12,7 @@ import type {
   AttemptResponse,
   CandidateAssessmentDetail,
   CandidateAssessmentSummary,
+  CandidateIntegrityReview,
   CandidateTask,
   EvaluationCriterion,
   IntegrityEventResponse,
@@ -113,6 +114,15 @@ export function recordAttemptIntegrityEvent(
       method: 'POST',
       body: JSON.stringify(payload),
     },
+  );
+}
+
+export function getCandidateAttemptIntegrityReview(
+  attemptId: string,
+): Promise<CandidateIntegrityReview> {
+  return authenticatedRequest<CandidateIntegrityReview>(
+    `/v1/candidate/attempts/${encodeURIComponent(attemptId)}/integrity-review/`,
+    { method: 'GET' },
   );
 }
 

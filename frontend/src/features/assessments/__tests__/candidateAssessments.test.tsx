@@ -175,6 +175,20 @@ describe('Candidate Assessment Flows', () => {
       if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
         return jsonResponse(protectedTasks);
       }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -231,6 +245,20 @@ describe('Candidate Assessment Flows', () => {
           last_saved_at: new Date().toISOString(),
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
+        });
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
         });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);
@@ -294,6 +322,20 @@ describe('Candidate Assessment Flows', () => {
       if (url.endsWith('/v1/attempts/attempt-1/')) {
         return jsonResponse(expiredAttempt);
       }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/')) {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -344,6 +386,20 @@ describe('Candidate Assessment Flows', () => {
           { detail: 'This attempt has expired and can no longer be modified.' },
           400,
         );
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
@@ -408,6 +464,20 @@ describe('Candidate Assessment Flows', () => {
         submitCalls += 1;
         return new Promise<Response>((resolve) => {
           resolveSubmit = resolve;
+        });
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
         });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);
@@ -576,6 +646,20 @@ describe('Candidate Assessment Flows', () => {
       if (url.endsWith('/v1/attempts/attempt-1/')) {
         return jsonResponse(submittedAttempt);
       }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/')) {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -642,6 +726,20 @@ describe('Candidate Assessment Flows', () => {
       const url = String(input);
       if (url.endsWith('/v1/assessments/assess-1/')) return jsonResponse(assessmentDetail);
       if (url.endsWith('/v1/attempts/attempt-1/')) return jsonResponse(withheldAttempt);
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/')) {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -733,6 +831,20 @@ describe('Candidate Assessment Flows', () => {
       if (url.endsWith('/v1/assessments/assess-1/')) return jsonResponse(assessmentDetail);
       if (url.endsWith('/v1/attempts/attempt-1/')) return jsonResponse(disclosedArchivedAttempt);
       if (url.endsWith('/v1/attempts/attempt-2/')) return jsonResponse(pendingArchivedAttempt);
+      if (url.includes('/integrity-review/')) {
+        return jsonResponse({
+          attempt_id: url.includes('attempt-2') ? 'attempt-2' : 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -887,6 +999,20 @@ describe('Candidate Assessment Flows', () => {
           last_saved_at: new Date().toISOString(),
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
+        });
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
         });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);

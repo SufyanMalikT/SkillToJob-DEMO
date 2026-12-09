@@ -881,3 +881,79 @@ integrityReviewRouter.post(
     });
   },
 );
+
+export const CANDIDATE_INTEGRITY_REVIEW_EXPLANATIONS: Readonly<
+  Record<IntegrityReviewStatus, string>
+> = {
+  PENDING: 'Your assessment integrity review is pending. No final decision has been recorded.',
+  UNDER_REVIEW: 'Your assessment integrity review is currently being examined.',
+  CLEARED:
+    'Your assessment integrity review has been completed. No integrity violation was confirmed.',
+  WARNING_ISSUED:
+    'Your assessment integrity review has been completed and an administrative warning has been issued.',
+  VIOLATION_CONFIRMED:
+    'Your assessment integrity review has been completed and an integrity violation was confirmed by an administrator.',
+};
+
+/**
+ * GET /api/v1/candidate/attempts/:attemptId/integrity-review/
+ *
+ * Candidate-safe, read-only visibility into the administrative integrity review status
+ * and controlled explanation for the candidate's own assessment attempt.
+ * Strictly excludes raw monitoring telemetry, event counts/reasons, internal admin rationale,
+ * reviewer identities, audit history, candidate answers, scoring keys, and evaluator feedback.
+ */
+integrityReviewRouter.get(
+  [
+    '/candidate/attempts/:attemptId/integrity-review/',
+    '/candidate/attempts/:attemptId/integrity-review',
+  ],
+  requireAuth,
+  requireRole('CANDIDATE'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const candidateId = req.user!.id;
+    const attemptId = String(req.params.attemptId || '').trim();
+    const attempt = attemptId ? store.attempts.get(attemptId) : undefined;
+
+    if (!attempt || attempt.candidateId !== candidateId) {
+      res.status(404).json({ detail: 'Assessment attempt not found.' });
+      return;
+    }
+
+    const assessment = store.assessments.get(attempt.assessmentId);
+    const assessmentTitle = assessment?.title ?? '';
+    const review = findIntegrityReviewByAttemptId(attempt.id);
+
+    if (!review) {
+      res.status(200).json({
+        attempt_id: attempt.id,
+        attempt_number: attempt.attempt_number,
+        assessment_id: attempt.assessmentId,
+        assessment_title: assessmentTitle,
+        has_review: false,
+        status: null,
+        is_pending: false,
+        created_at: null,
+        latest_decision_at: null,
+        outcome_explanation: null,
+      });
+      return;
+    }
+
+    const isPending = review.status === 'PENDING' || review.status === 'UNDER_REVIEW';
+
+    res.status(200).json({
+      attempt_id: attempt.id,
+      attempt_number: attempt.attempt_number,
+      assessment_id: attempt.assessmentId,
+      assessment_title: assessmentTitle,
+      has_review: true,
+      status: review.status,
+      is_pending: isPending,
+      created_at: review.created_at,
+      latest_decision_at: review.latest_decision_at,
+      outcome_explanation: CANDIDATE_INTEGRITY_REVIEW_EXPLANATIONS[review.status],
+    });
+  },
+);
+

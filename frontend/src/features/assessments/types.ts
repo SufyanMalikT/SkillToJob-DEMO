@@ -277,3 +277,24 @@ export interface IntegrityEventResponse {
   metadata: IntegrityEventMetadata;
   trust_level: 'CLIENT_OBSERVATION';
 }
+
+export type IntegrityReviewStatus =
+  | 'PENDING'
+  | 'UNDER_REVIEW'
+  | 'CLEARED'
+  | 'WARNING_ISSUED'
+  | 'VIOLATION_CONFIRMED';
+
+export interface CandidateIntegrityReview {
+  attempt_id: string;
+  attempt_number: number;
+  assessment_id: string;
+  assessment_title: string;
+  has_review: boolean;
+  status: IntegrityReviewStatus | null;
+  is_pending: boolean;
+  created_at: string | null;
+  latest_decision_at: string | null;
+  outcome_explanation: string | null;
+}
+

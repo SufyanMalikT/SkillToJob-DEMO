@@ -463,6 +463,20 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
           201,
         );
       }
+      if (url.endsWith('/v1/candidate/attempts/attempt-1/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-1',
+          attempt_number: 1,
+          assessment_id: 'assess-1',
+          assessment_title: 'Backend API Architecture',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
+      }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
 
@@ -686,6 +700,20 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
       }
       if (url.endsWith('/v1/attempts/attempt-opt/submit/') && method === 'POST') {
         return jsonResponse(makeSubmittedResult('assess-opt', 'attempt-opt'), 201);
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-opt/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-opt',
+          attempt_number: 1,
+          assessment_id: 'assess-opt',
+          assessment_title: 'Optional Camera Assessment',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
@@ -992,6 +1020,20 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
       }
       if (url.endsWith('/v1/attempts/attempt-req/submit/') && method === 'POST') {
         return jsonResponse(makeSubmittedResult('assess-req', 'attempt-req'), 201);
+      }
+      if (url.endsWith('/v1/candidate/attempts/attempt-req/integrity-review/') && method === 'GET') {
+        return jsonResponse({
+          attempt_id: 'attempt-req',
+          attempt_number: 1,
+          assessment_id: 'assess-req',
+          assessment_title: 'Required Camera Assessment',
+          has_review: false,
+          status: null,
+          is_pending: false,
+          created_at: null,
+          latest_decision_at: null,
+          outcome_explanation: null,
+        });
       }
       return jsonResponse({ detail: 'Unhandled' }, 500);
     });
