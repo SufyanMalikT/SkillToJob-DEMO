@@ -357,6 +357,11 @@ describe('Candidate Skill Passport', () => {
       within(verifiedSection).getByText('No self-reported proficiency declared.'),
     ).toBeInTheDocument();
 
+    // Verification trust tiers legend
+    expect(screen.getByText('Passed rubric or automated assessment')).toBeInTheDocument();
+    expect(screen.getByText('Submitted assessment artifact under review')).toBeInTheDocument();
+    expect(screen.getByText('Unverified candidate declaration')).toBeInTheDocument();
+
     // Self-reported unverified skill section
     const selfReportedSection = screen.getByRole('region', { name: 'Self-Reported Skills' });
     expect(within(selfReportedSection).getByText('Rust')).toBeInTheDocument();

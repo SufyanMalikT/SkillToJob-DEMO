@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 
-type BadgeVariant =
+export type BadgeVariant =
   | 'neutral'
   | 'accent'
   | 'self-reported'
   | 'evidence'
   | 'verified'
-  | 'planned';
+  | 'planned'
+  | 'danger';
 
 interface BadgeProps {
   variant?: BadgeVariant;
@@ -16,18 +17,23 @@ interface BadgeProps {
 
 const variantClasses: Record<BadgeVariant, string> = {
   neutral: 'border-line-subtle bg-elevated text-ink-secondary',
-  accent: 'border-accent-primary/30 bg-accent-primary/10 text-accent-bright',
+  accent: 'border-accent-primary/25 bg-accent-tint text-accent-primary',
   'self-reported':
-    'border-status-self-reported/30 bg-status-self-reported/10 text-amber-300',
-  evidence: 'border-sky-400/30 bg-sky-400/10 text-sky-300',
-  verified: 'border-status-verified/30 bg-status-verified/10 text-emerald-300',
-  planned: 'border-slate-600/50 bg-slate-800/70 text-ink-muted',
+    'border-status-self-reported-border bg-status-self-reported-bg text-status-self-reported-fg',
+  evidence:
+    'border-status-evidence-border bg-status-evidence-bg text-status-evidence-fg',
+  verified:
+    'border-status-verified-border bg-status-verified-bg text-status-verified-fg',
+  planned:
+    'border-status-planned-border bg-status-planned-bg text-status-planned-fg',
+  danger:
+    'border-status-danger-border bg-status-danger-bg text-status-danger-fg',
 };
 
 export function Badge({ variant = 'neutral', children, className = '' }: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tracking-wide ${variantClasses[variant]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${variantClasses[variant]} ${className}`}
     >
       {children}
     </span>

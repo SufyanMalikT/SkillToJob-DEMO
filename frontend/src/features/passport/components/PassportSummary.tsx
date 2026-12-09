@@ -10,27 +10,32 @@ export function PassportSummary({ summary }: PassportSummaryProps) {
     {
       label: 'Verified Skills',
       value: summary.verified_skills_count,
-      tone: 'text-emerald-300',
+      caption: 'Assessment-proven',
+      tone: 'text-status-verified-fg',
     },
     {
       label: 'Evidence Records',
       value: summary.total_evidence_count,
-      tone: 'text-accent-bright',
+      caption: 'Evaluated submissions',
+      tone: 'text-accent-primary',
     },
     {
       label: 'Self-Reported Only',
       value: summary.self_reported_only_count,
-      tone: 'text-amber-300',
+      caption: 'Unverified claims',
+      tone: 'text-status-self-reported-fg',
     },
     {
       label: 'Passed Assessments',
       value: summary.passed_assessments_count,
+      caption: 'Threshold achieved',
       tone: 'text-ink-primary',
     },
     {
       label: 'Pending Evaluations',
       value: summary.pending_evaluations_count,
-      tone: 'text-sky-300',
+      caption: 'Awaiting review',
+      tone: 'text-status-evidence-fg',
     },
   ];
 
@@ -43,6 +48,7 @@ export function PassportSummary({ summary }: PassportSummaryProps) {
             <dd className={`mt-2 font-mono text-2xl font-bold tabular-nums ${metric.tone}`}>
               {metric.value}
             </dd>
+            <p className="mt-1 text-xs text-ink-secondary">{metric.caption}</p>
           </div>
         ))}
       </dl>

@@ -1,10 +1,16 @@
 import { useState, type FormEvent } from 'react';
+import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
-import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
+import { ErrorAlert } from '../../../components/ui/StateFeedback';
+import {
+  inputClassName,
+  selectClassName,
+  textareaClassName,
+} from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
 import { createExperience, deleteExperience, updateExperience } from '../candidateApi';
 import type { EmploymentType, WorkExperience } from '../types';
-import { ProfileSectionCard } from './ProfileSectionCard';
+import { ProfileFormField, ProfileSectionCard } from './ProfileSectionCard';
 
 interface ExperienceSectionProps {
   items: WorkExperience[];
@@ -23,6 +29,7 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const resetForm = () => {
     setEditingId(null);
@@ -95,18 +102,24 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
   };
 
   const handleDelete = async (id: string) => {
+    setError(null);
+    setDeletingId(id);
     try {
       await deleteExperience(id);
       onChange(items.filter((item) => item.id !== id));
     } catch (err) {
       setError(err instanceof AuthApiError ? err.message : 'Failed to delete work experience.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
     <ProfileSectionCard
+      id="experience"
       title="Work Experience"
       subtitle="Employment history, internships, and contract roles."
+      badge={<Badge variant="neutral">{items.length}</Badge>}
       action={
         !showForm ? (
           <Button size="sm" onClick={() => setShowForm(true)}>
@@ -115,57 +128,52 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
         ) : null
       }
     >
+      {error && !showForm && <ErrorAlert message={error} className="mb-4" />}
+
       {showForm && (
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="mb-6 space-y-4 rounded-xl border border-line-subtle bg-canvas/70 p-4"
+          className="mb-6 space-y-4 rounded-[var(--radius-panel)] border border-line-subtle bg-subtle/60 p-4 sm:p-5"
         >
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-status-danger/35 bg-status-danger/10 px-3 py-2 text-sm text-rose-200"
-            >
-              {error}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-ink-primary">
+              {editingId ? 'Edit work experience' : 'New work experience'}
+            </h3>
+            <span className="text-xs text-ink-muted">Required &amp; optional fields marked</span>
+          </div>
+
+          {error && <ErrorAlert message={error} />}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="exp-company" className={labelClassName}>
-                Company
-              </label>
+            <ProfileFormField id="exp-company" label="Company" requirement="required">
               <input
                 id="exp-company"
                 type="text"
                 required
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
-                className={`mt-1.5 ${inputClassName}`}
+                className={inputClassName}
               />
-            </div>
-            <div>
-              <label htmlFor="exp-position" className={labelClassName}>
-                Position
-              </label>
+            </ProfileFormField>
+
+            <ProfileFormField id="exp-position" label="Position" requirement="required">
               <input
                 id="exp-position"
                 type="text"
                 required
                 value={position}
                 onChange={(e) => setPosition(e.target.value)}
-                className={`mt-1.5 ${inputClassName}`}
+                className={inputClassName}
               />
-            </div>
-            <div>
-              <label htmlFor="exp-type" className={labelClassName}>
-                Employment type
-              </label>
+            </ProfileFormField>
+
+            <ProfileFormField id="exp-type" label="Employment type">
               <select
                 id="exp-type"
                 value={employmentType}
                 onChange={(e) => setEmploymentType(e.target.value as EmploymentType)}
-                className={`mt-1.5 ${selectClassName}`}
+                className={selectClassName}
               >
                 <option value="FULL_TIME">Full-time</option>
                 <option value="PART_TIME">Part-time</option>
@@ -173,9 +181,10 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
                 <option value="INTERNSHIP">Internship</option>
                 <option value="FREELANCE">Freelance</option>
               </select>
-            </div>
+            </ProfileFormField>
+
             <div className="flex items-end pb-2">
-              <label className="inline-flex items-center gap-2 text-sm font-medium text-ink-secondary">
+              <label className="inline-flex items-center gap-2.5 text-sm font-medium text-ink-secondary">
                 <input
                   type="checkbox"
                   checked={isCurrent}
@@ -185,59 +194,52 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
                       setEndDate('');
                     }
                   }}
-                  className="accent-cyan-400"
+                  className="h-4 w-4 rounded border-line-strong accent-accent-primary"
                 />
                 I currently work here
               </label>
             </div>
-            <div>
-              <label htmlFor="exp-start" className={labelClassName}>
-                Start date
-              </label>
+
+            <ProfileFormField id="exp-start" label="Start date" requirement="required">
               <input
                 id="exp-start"
                 type="date"
                 required
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className={`mt-1.5 ${inputClassName}`}
+                className={inputClassName}
               />
-            </div>
+            </ProfileFormField>
+
             {!isCurrent && (
-              <div>
-                <label htmlFor="exp-end" className={labelClassName}>
-                  End date
-                </label>
+              <ProfileFormField id="exp-end" label="End date" requirement="required">
                 <input
                   id="exp-end"
                   type="date"
                   required
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className={`mt-1.5 ${inputClassName}`}
+                  className={inputClassName}
                 />
-              </div>
+              </ProfileFormField>
             )}
           </div>
 
-          <div>
-            <label htmlFor="exp-desc" className={labelClassName}>
-              Description
-            </label>
+          <ProfileFormField id="exp-desc" label="Description" requirement="optional">
             <textarea
               id="exp-desc"
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className={`mt-1.5 ${inputClassName}`}
+              className={textareaClassName}
             />
-          </div>
+          </ProfileFormField>
 
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <Button type="submit" disabled={isSubmitting}>
               {isSubmitting ? 'Saving...' : editingId ? 'Update experience' : 'Save experience'}
             </Button>
-            <Button variant="secondary" onClick={resetForm}>
+            <Button variant="secondary" onClick={resetForm} disabled={isSubmitting}>
               Cancel
             </Button>
           </div>
@@ -245,14 +247,22 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
       )}
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line-subtle bg-canvas/40 px-4 py-6 text-center">
-          <p className="text-sm text-ink-muted">No work experience records added yet.</p>
+        <div className="rounded-[var(--radius-panel)] border border-dashed border-line-subtle bg-subtle/40 px-5 py-7 text-center">
+          <p className="text-sm font-medium text-ink-secondary">
+            No work experience records added yet.
+          </p>
+          <p className="mt-1 text-xs text-ink-muted">
+            Add engineering roles, internships, or freelance engagements to give employers context.
+          </p>
         </div>
       ) : (
         <ul className="divide-y divide-line-subtle">
           {items.map((item) => (
-            <li key={item.id} className="flex flex-wrap items-start justify-between gap-4 py-4">
-              <div>
+            <li
+              key={item.id}
+              className="flex flex-wrap items-start justify-between gap-4 py-4 first:pt-1 last:pb-1"
+            >
+              <div className="space-y-1">
                 <p className="text-sm font-semibold text-ink-primary">
                   {item.position} ·{' '}
                   <span className="font-normal text-ink-muted">
@@ -260,19 +270,26 @@ export function ExperienceSection({ items, onChange }: ExperienceSectionProps) {
                   </span>
                 </p>
                 <p className="text-sm text-ink-secondary">{item.company}</p>
-                <p className="mt-1 font-mono text-xs text-ink-muted">
+                <p className="font-mono text-xs text-ink-muted tabular-nums">
                   {item.start_date} – {item.is_current ? 'Present' : item.end_date}
                 </p>
                 {item.description && (
-                  <p className="mt-1.5 text-sm text-ink-secondary">{item.description}</p>
+                  <p className="pt-1 text-sm leading-relaxed text-ink-secondary">
+                    {item.description}
+                  </p>
                 )}
               </div>
               <div className="flex gap-2">
                 <Button variant="secondary" size="sm" onClick={() => openEdit(item)}>
                   Edit
                 </Button>
-                <Button variant="danger" size="sm" onClick={() => handleDelete(item.id)}>
-                  Delete
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={deletingId === item.id}
+                  onClick={() => handleDelete(item.id)}
+                >
+                  {deletingId === item.id ? 'Deleting...' : 'Delete'}
                 </Button>
               </div>
             </li>

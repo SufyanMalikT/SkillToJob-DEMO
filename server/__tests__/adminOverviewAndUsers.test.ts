@@ -132,7 +132,8 @@ function snapshotStore() {
     evaluations: new Map(store.evaluations),
     skillEvidence: new Map(store.skillEvidence),
     shortlists: new Map(store.shortlists),
-    blacklistedRefreshTokens: new Set(store.blacklistedRefreshTokens),
+    revokedTokenJtis: new Map(store.revokedTokenJtis),
+    tokenFamilies: new Map(store.tokenFamilies),
   };
 }
 
@@ -169,8 +170,10 @@ function restoreStore(snap: ReturnType<typeof snapshotStore>) {
   snap.skillEvidence.forEach((v, k) => store.skillEvidence.set(k, v));
   store.shortlists.clear();
   snap.shortlists.forEach((v, k) => store.shortlists.set(k, v));
-  store.blacklistedRefreshTokens.clear();
-  snap.blacklistedRefreshTokens.forEach((v) => store.blacklistedRefreshTokens.add(v));
+  store.revokedTokenJtis.clear();
+  snap.revokedTokenJtis.forEach((v, k) => store.revokedTokenJtis.set(k, v));
+  store.tokenFamilies.clear();
+  snap.tokenFamilies.forEach((v, k) => store.tokenFamilies.set(k, v));
 }
 
 function clearStoreAll() {
@@ -190,7 +193,8 @@ function clearStoreAll() {
   store.evaluations.clear();
   store.skillEvidence.clear();
   store.shortlists.clear();
-  store.blacklistedRefreshTokens.clear();
+  store.revokedTokenJtis.clear();
+  store.tokenFamilies.clear();
 }
 
 describe('Phase 4.6.3.2 — Admin Overview, User Governance & Token Security', () => {

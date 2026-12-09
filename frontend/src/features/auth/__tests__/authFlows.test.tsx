@@ -116,15 +116,24 @@ describe('Authentication integration flows', () => {
       last_name: 'King',
     };
 
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.endsWith('/v1/auth/login/') && method === 'POST') {
+        return jsonResponse({
           user: candidateUser,
           tokens: { access: 'login-access', refresh: 'login-refresh' },
-        }),
-      )
-      .mockResolvedValueOnce(jsonResponse(updatedCandidate))
-      .mockResolvedValueOnce(jsonResponse({ detail: 'Successfully logged out.' }));
+        });
+      }
+      if (url.endsWith('/v1/auth/me/') && method === 'PATCH') {
+        return jsonResponse(updatedCandidate);
+      }
+      if (url.endsWith('/v1/auth/logout/') && method === 'POST') {
+        return jsonResponse({ detail: 'Successfully logged out.' });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
 
     renderApp(['/login']);
 

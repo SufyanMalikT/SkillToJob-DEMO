@@ -47,25 +47,20 @@ export function SkillNetworkHeroVisual() {
   const showInteractive3D = webGLAvailable && !prefersReducedMotion;
 
   return (
-    <div className="relative h-[320px] w-full sm:h-[380px] lg:h-[440px]">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-4 rounded-full bg-[radial-gradient(circle,rgba(6,182,212,0.16),transparent_70%)] blur-2xl"
-      />
-
+    <div className="relative h-[300px] w-full sm:h-[360px] lg:h-[400px]">
       {showInteractive3D ? (
         <WebGLErrorBoundary>
           <Suspense fallback={<SkillNetworkFallback label="Loading 3D skill network" />}>
-            <div className="relative h-full w-full overflow-hidden rounded-2xl border border-line-subtle bg-surface/60">
+            <div className="relative h-full w-full overflow-hidden rounded-[var(--radius-panel)] border border-line-subtle bg-surface shadow-[var(--shadow-panel)]">
               <LazySkillNetworkScene isPaused={isPaused} />
               <div className="pointer-events-none absolute inset-x-4 bottom-4 flex items-center justify-between gap-2">
-                <span className="rounded-full border border-line-subtle bg-canvas/80 px-3 py-1 font-mono text-[11px] text-ink-secondary">
+                <span className="rounded-[var(--radius-control)] border border-line-subtle bg-surface/95 px-2.5 py-1 font-mono text-[11px] text-ink-secondary">
                   Skill &amp; Evidence Network
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsUserPaused((prev) => !prev)}
-                  className="pointer-events-auto rounded-full border border-line-subtle bg-canvas/85 px-3 py-1 text-xs font-medium text-ink-secondary transition hover:border-line-strong hover:text-ink-primary"
+                  className="pointer-events-auto rounded-[var(--radius-control)] border border-line-subtle bg-surface/95 px-3 py-1 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:border-line-strong hover:bg-elevated hover:text-ink-primary"
                 >
                   {isUserPaused ? 'Resume motion' : 'Pause motion'}
                 </button>

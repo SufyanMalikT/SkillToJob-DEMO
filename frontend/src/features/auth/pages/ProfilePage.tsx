@@ -2,7 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
-import { inputClassName, labelClassName } from '../../../components/ui/formStyles';
+import { FormField } from '../../../components/ui/FormField';
+import { ErrorAlert, SuccessBanner } from '../../../components/ui/StateFeedback';
+import { inputClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../authApi';
 import { useAuth } from '../useAuth';
 import { validateProfileForm, type ProfileFormValues, type ValidationErrors } from '../validation';
@@ -55,7 +57,7 @@ export function ProfilePage() {
   return (
     <section className="mx-auto max-w-2xl space-y-6">
       <div>
-        <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">Account</p>
+        <p className="text-xs font-semibold tracking-wide text-accent-primary uppercase">Account</p>
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink-primary">Your Profile</h1>
         <p className="mt-1 text-sm text-ink-secondary">
           Account details retrieved from the backend authentication service.
@@ -63,53 +65,43 @@ export function ProfilePage() {
       </div>
 
       <Card className="p-6">
-        <dl className="grid grid-cols-1 gap-4 rounded-xl border border-line-subtle bg-canvas/70 p-4 sm:grid-cols-2">
+        <dl className="grid grid-cols-1 gap-4 rounded-[var(--radius-control)] border border-line-subtle bg-subtle p-4 sm:grid-cols-2">
           <div>
-            <dt className="font-mono text-[11px] text-ink-muted uppercase">Email</dt>
+            <dt className="text-xs font-medium text-ink-muted">Email</dt>
             <dd className="mt-1 text-sm font-semibold text-ink-primary">{user.email}</dd>
           </div>
           <div>
-            <dt className="font-mono text-[11px] text-ink-muted uppercase">Role</dt>
+            <dt className="text-xs font-medium text-ink-muted">Role</dt>
             <dd className="mt-1">
               <Badge variant="accent">{user.role}</Badge>
             </dd>
           </div>
           <div>
-            <dt className="font-mono text-[11px] text-ink-muted uppercase">User ID</dt>
-            <dd className="mt-1 truncate font-mono text-xs text-ink-secondary">{user.id}</dd>
+            <dt className="text-xs font-medium text-ink-muted">User ID</dt>
+            <dd className="mt-1 truncate font-mono text-xs text-ink-secondary tabular-nums">
+              {user.id}
+            </dd>
           </div>
           <div>
-            <dt className="font-mono text-[11px] text-ink-muted uppercase">Joined</dt>
-            <dd className="mt-1 text-sm text-ink-secondary">
+            <dt className="text-xs font-medium text-ink-muted">Joined</dt>
+            <dd className="mt-1 font-mono text-xs text-ink-secondary tabular-nums">
               {new Date(user.date_joined).toLocaleDateString()}
             </dd>
           </div>
         </dl>
 
         <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
-          {serverError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-status-danger/35 bg-status-danger/10 px-4 py-3 text-sm text-rose-200"
-            >
-              {serverError}
-            </div>
-          )}
+          {serverError && <ErrorAlert message={serverError} />}
 
           {successMessage && (
-            <div
-              role="status"
-              className="rounded-lg border border-status-verified/35 bg-status-verified/10 px-4 py-3 text-sm text-emerald-200"
-            >
-              {successMessage}
-            </div>
+            <SuccessBanner
+              message={successMessage}
+              onDismiss={() => setSuccessMessage(null)}
+            />
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="profile-first-name" className={labelClassName}>
-                First name
-              </label>
+            <FormField id="profile-first-name" label="First name" error={errors.first_name}>
               <input
                 id="profile-first-name"
                 name="first_name"
@@ -124,20 +116,11 @@ export function ProfilePage() {
                   }
                 }}
                 aria-invalid={Boolean(errors.first_name)}
-                aria-describedby={errors.first_name ? 'profile-first-name-error' : undefined}
-                className={`mt-1.5 ${inputClassName}`}
+                className={inputClassName}
               />
-              {errors.first_name && (
-                <p id="profile-first-name-error" className="mt-1 text-xs font-medium text-rose-300">
-                  {errors.first_name}
-                </p>
-              )}
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="profile-last-name" className={labelClassName}>
-                Last name
-              </label>
+            <FormField id="profile-last-name" label="Last name" error={errors.last_name}>
               <input
                 id="profile-last-name"
                 name="last_name"
@@ -152,15 +135,9 @@ export function ProfilePage() {
                   }
                 }}
                 aria-invalid={Boolean(errors.last_name)}
-                aria-describedby={errors.last_name ? 'profile-last-name-error' : undefined}
-                className={`mt-1.5 ${inputClassName}`}
+                className={inputClassName}
               />
-              {errors.last_name && (
-                <p id="profile-last-name-error" className="mt-1 text-xs font-medium text-rose-300">
-                  {errors.last_name}
-                </p>
-              )}
-            </div>
+            </FormField>
           </div>
 
           <Button type="submit" disabled={isSubmitting}>

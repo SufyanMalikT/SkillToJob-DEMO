@@ -8,15 +8,19 @@ import {
   findUserByEmail,
   getOrCreateCandidateProfile,
   nowIso,
+  pruneExpiredRevocations,
   store,
   type UserRecord,
   type UserRole,
 } from './store.ts';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface JwtPayload {
   user_id: string;
   token_type: 'access' | 'refresh';
   jti: string;
+  family_id: string;
   token_version: number;
   sub?: string;
   iss?: string;
@@ -25,8 +29,15 @@ export interface JwtPayload {
   exp?: number;
 }
 
+export interface AuthenticatedTokenInfo {
+  jti: string;
+  familyId: string;
+  expiresAt: number;
+}
+
 export interface AuthenticatedRequest extends Request {
   user?: UserRecord;
+  auth?: AuthenticatedTokenInfo;
 }
 
 export function serializeUser(user: UserRecord) {
@@ -53,6 +64,13 @@ export function parseAndValidateJwtPayload(raw: unknown): JwtPayload | null {
   if (typeof payload.jti !== 'string' || payload.jti.trim() === '') {
     return null;
   }
+  if (typeof payload.family_id !== 'string') {
+    return null;
+  }
+  const trimmedFamilyId = payload.family_id.trim();
+  if (!trimmedFamilyId || !UUID_REGEX.test(trimmedFamilyId)) {
+    return null;
+  }
   if (payload.token_type !== 'access' && payload.token_type !== 'refresh') {
     return null;
   }
@@ -70,11 +88,24 @@ export function parseAndValidateJwtPayload(raw: unknown): JwtPayload | null {
   ) {
     return null;
   }
+  if (
+    payload.iat !== undefined &&
+    (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat))
+  ) {
+    return null;
+  }
+  if (
+    payload.exp !== undefined &&
+    (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp))
+  ) {
+    return null;
+  }
 
   return {
     user_id: payload.user_id.trim(),
     token_type: payload.token_type,
     jti: payload.jti.trim(),
+    family_id: trimmedFamilyId,
     token_version: payload.token_version,
     sub: payload.sub.trim(),
     iss: typeof payload.iss === 'string' ? payload.iss : undefined,
@@ -118,13 +149,18 @@ export function verifyAuthToken(
   return { success: true, payload };
 }
 
-export function issueTokens(user: UserRecord) {
+export function issueTokens(user: UserRecord, existingFamilyId?: string) {
   const config = getAuthConfig();
+  const familyId = existingFamilyId ?? randomUUID();
+  const accessJti = randomUUID();
+  const refreshJti = randomUUID();
+
   const access = jwt.sign(
     {
       user_id: user.id,
       token_type: 'access',
-      jti: randomUUID(),
+      jti: accessJti,
+      family_id: familyId,
       token_version: user.token_version,
     } satisfies JwtPayload,
     config.jwtSecret,
@@ -140,7 +176,8 @@ export function issueTokens(user: UserRecord) {
     {
       user_id: user.id,
       token_type: 'refresh',
-      jti: randomUUID(),
+      jti: refreshJti,
+      family_id: familyId,
       token_version: user.token_version,
     } satisfies JwtPayload,
     config.jwtSecret,
@@ -152,6 +189,33 @@ export function issueTokens(user: UserRecord) {
       expiresIn: `${config.jwtRefreshDays}d`,
     },
   );
+
+  const decodedRefresh = jwt.decode(refresh) as jwt.JwtPayload | null;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const createdAt =
+    typeof decodedRefresh?.iat === 'number' && Number.isFinite(decodedRefresh.iat)
+      ? decodedRefresh.iat
+      : nowSeconds;
+  const expiresAt =
+    typeof decodedRefresh?.exp === 'number' && Number.isFinite(decodedRefresh.exp)
+      ? decodedRefresh.exp
+      : nowSeconds + config.jwtRefreshDays * 86400;
+
+  const existingFamily = store.tokenFamilies.get(familyId);
+  if (existingFamily) {
+    existingFamily.currentRefreshJti = refreshJti;
+    existingFamily.expiresAt = expiresAt;
+  } else {
+    store.tokenFamilies.set(familyId, {
+      familyId,
+      userId: user.id,
+      currentRefreshJti: refreshJti,
+      createdAt,
+      isRevoked: false,
+      expiresAt,
+    });
+  }
+
   return { access, refresh };
 }
 
@@ -175,6 +239,11 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   }
 
   const decoded = result.payload;
+  if (typeof decoded.exp !== 'number' || !Number.isFinite(decoded.exp)) {
+    res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
+  }
+
   const user = store.users.get(decoded.user_id);
   if (!user || !user.is_active) {
     res.status(401).json({ detail: 'User not found or inactive.' });
@@ -184,7 +253,24 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     res.status(401).json({ detail: 'Given token not valid for any token type.' });
     return;
   }
+
+  if (store.revokedTokenJtis.has(decoded.jti)) {
+    res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
+  }
+
+  const family = store.tokenFamilies.get(decoded.family_id);
+  if (!family || family.isRevoked || family.userId !== user.id) {
+    res.status(401).json({ detail: 'Given token not valid for any token type.' });
+    return;
+  }
+
   req.user = user;
+  req.auth = {
+    jti: decoded.jti,
+    familyId: decoded.family_id,
+    expiresAt: decoded.exp,
+  };
   next();
 }
 
@@ -309,16 +395,23 @@ authRouter.post('/login/', (req: Request, res: Response) => {
   });
 });
 
+/**
+ * Refresh token rotation endpoint.
+ *
+ * Concurrency & atomicity note:
+ * All validation, replay checks, revocation writes, and family updates execute
+ * synchronously within a single Node.js event-loop turn (no `await` points),
+ * making rotation atomic within a single process. Multi-process / multi-instance
+ * deployments require persistent shared storage and database transactions in a
+ * later milestone.
+ */
 authRouter.post('/refresh/', (req: Request, res: Response) => {
+  pruneExpiredRevocations();
+
   const body = (req.body ?? {}) as Record<string, unknown>;
   const refresh = typeof body.refresh === 'string' ? body.refresh.trim() : '';
   if (!refresh) {
     res.status(400).json({ refresh: ['This field is required.'] });
-    return;
-  }
-
-  if (store.blacklistedRefreshTokens.has(refresh)) {
-    res.status(401).json({ detail: 'Token is blacklisted.' });
     return;
   }
 
@@ -332,22 +425,82 @@ authRouter.post('/refresh/', (req: Request, res: Response) => {
     res.status(401).json({ detail: 'Token has wrong type.' });
     return;
   }
+  if (typeof decoded.exp !== 'number' || !Number.isFinite(decoded.exp)) {
+    res.status(401).json({ detail: 'Token is invalid or expired.' });
+    return;
+  }
+
   const user = store.users.get(decoded.user_id);
   if (!user || !user.is_active) {
-    store.blacklistedRefreshTokens.add(refresh);
     res.status(401).json({ detail: 'User not found or inactive.' });
     return;
   }
   if (!isTokenVersionValid(decoded, user)) {
-    store.blacklistedRefreshTokens.add(refresh);
     res.status(401).json({ detail: 'Token is no longer valid.' });
     return;
   }
-  store.blacklistedRefreshTokens.add(refresh);
-  res.status(200).json(issueTokens(user));
+
+  const family = store.tokenFamilies.get(decoded.family_id);
+  const revokedEntry = store.revokedTokenJtis.get(decoded.jti);
+
+  if (revokedEntry) {
+    if (revokedEntry.reason === 'ROTATED') {
+      if (family && family.userId === user.id) {
+        family.isRevoked = true;
+        if (!store.revokedTokenJtis.has(family.currentRefreshJti)) {
+          store.revokedTokenJtis.set(family.currentRefreshJti, {
+            jti: family.currentRefreshJti,
+            userId: family.userId,
+            familyId: family.familyId,
+            tokenType: 'refresh',
+            expiresAt: family.expiresAt,
+            reason: 'FAMILY_REVOKED',
+          });
+        }
+      }
+      res.status(401).json({ detail: 'Refresh token reuse detected. Session revoked.' });
+      return;
+    }
+
+    if (revokedEntry.reason === 'LOGOUT') {
+      res.status(401).json({ detail: 'Token has been revoked.' });
+      return;
+    }
+
+    res.status(401).json({ detail: 'Session has been revoked.' });
+    return;
+  }
+
+  if (!family || family.userId !== user.id || family.isRevoked) {
+    res.status(401).json({ detail: 'Session is invalid or has been revoked.' });
+    return;
+  }
+
+  if (family.currentRefreshJti !== decoded.jti) {
+    res.status(401).json({ detail: 'Token is invalid or no longer active.' });
+    return;
+  }
+
+  store.revokedTokenJtis.set(decoded.jti, {
+    jti: decoded.jti,
+    userId: user.id,
+    familyId: family.familyId,
+    tokenType: 'refresh',
+    expiresAt: decoded.exp,
+    reason: 'ROTATED',
+  });
+
+  res.status(200).json(issueTokens(user, family.familyId));
 });
 
 authRouter.post('/logout/', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  pruneExpiredRevocations();
+
+  if (!req.user || !req.auth) {
+    res.status(401).json({ detail: 'Authentication credentials were not provided.' });
+    return;
+  }
+
   const body = (req.body ?? {}) as Record<string, unknown>;
   const refresh = typeof body.refresh === 'string' ? body.refresh.trim() : '';
   if (!refresh) {
@@ -355,16 +508,63 @@ authRouter.post('/logout/', requireAuth, (req: AuthenticatedRequest, res: Respon
     return;
   }
 
-  const result = verifyAuthToken(refresh);
-  if (
-    !result.success ||
-    result.payload.token_type !== 'refresh' ||
-    store.blacklistedRefreshTokens.has(refresh)
-  ) {
+  const result = verifyAuthToken(refresh, 'refresh');
+  if (!result.success) {
     res.status(400).json({ refresh: ['Token is invalid or expired.'] });
     return;
   }
-  store.blacklistedRefreshTokens.add(refresh);
+
+  const decoded = result.payload;
+  const refreshExp = decoded.exp;
+  if (typeof refreshExp !== 'number' || !Number.isFinite(refreshExp)) {
+    res.status(400).json({ refresh: ['Token is invalid or expired.'] });
+    return;
+  }
+
+  if (decoded.user_id !== req.user.id) {
+    res.status(403).json({ detail: 'You do not have permission to revoke this session.' });
+    return;
+  }
+
+  if (decoded.family_id !== req.auth.familyId) {
+    res.status(403).json({ detail: 'Refresh token does not belong to the authenticated session.' });
+    return;
+  }
+
+  if (!isTokenVersionValid(decoded, req.user)) {
+    res.status(401).json({ detail: 'Token is no longer valid.' });
+    return;
+  }
+
+  const family = store.tokenFamilies.get(req.auth.familyId);
+  if (!family || family.userId !== req.user.id || family.isRevoked) {
+    res.status(401).json({ detail: 'Session is invalid or has already been revoked.' });
+    return;
+  }
+
+  if (store.revokedTokenJtis.has(decoded.jti) || family.currentRefreshJti !== decoded.jti) {
+    res.status(400).json({ refresh: ['Token is invalid or expired.'] });
+    return;
+  }
+
+  family.isRevoked = true;
+  store.revokedTokenJtis.set(decoded.jti, {
+    jti: decoded.jti,
+    userId: req.user.id,
+    familyId: family.familyId,
+    tokenType: 'refresh',
+    expiresAt: refreshExp,
+    reason: 'LOGOUT',
+  });
+  store.revokedTokenJtis.set(req.auth.jti, {
+    jti: req.auth.jti,
+    userId: req.user.id,
+    familyId: req.auth.familyId,
+    tokenType: 'access',
+    expiresAt: req.auth.expiresAt,
+    reason: 'LOGOUT',
+  });
+
   res.status(200).json({ detail: 'Successfully logged out.' });
 });
 

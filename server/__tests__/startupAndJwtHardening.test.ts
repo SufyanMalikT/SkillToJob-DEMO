@@ -359,6 +359,7 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
       expect(decodedAccess.payload.token_version).toBe(0);
       expect(typeof decodedAccess.payload.jti).toBe('string');
       expect((decodedAccess.payload.jti as string).length).toBeGreaterThan(0);
+      expect(typeof decodedAccess.payload.family_id).toBe('string');
 
       const decodedRefresh = jwt.decode(tokens.refresh, { complete: true }) as {
         header: { alg: string; typ?: string };
@@ -372,6 +373,7 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
       expect(decodedRefresh.payload.token_type).toBe('refresh');
       expect(decodedRefresh.payload.token_version).toBe(0);
       expect(typeof decodedRefresh.payload.jti).toBe('string');
+      expect(decodedRefresh.payload.family_id).toBe(decodedAccess.payload.family_id);
     });
   });
 
@@ -541,7 +543,10 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
       ['empty string sub', { user_id: 'u1', sub: '', token_type: 'access', jti: 'j1', token_version: 0 }],
       ['whitespace-only sub', { user_id: 'u1', sub: '   ', token_type: 'access', jti: 'j1', token_version: 0 }],
       ['non-string sub', { user_id: 'u1', sub: 12345, token_type: 'access', jti: 'j1', token_version: 0 }],
-      ['mismatched sub and user_id', { user_id: 'u1', sub: 'u2', token_type: 'access', jti: 'j1', token_version: 0 }],
+      ['mismatched sub and user_id', { user_id: 'u1', sub: 'u2', token_type: 'access', jti: 'j1', family_id: '550e8400-e29b-41d4-a716-446655440000', token_version: 0 }],
+      ['missing family_id', { user_id: 'u1', sub: 'u1', token_type: 'access', jti: 'j1', token_version: 0 }],
+      ['empty family_id', { user_id: 'u1', sub: 'u1', token_type: 'access', jti: 'j1', family_id: '   ', token_version: 0 }],
+      ['non-uuid family_id', { user_id: 'u1', sub: 'u1', token_type: 'access', jti: 'j1', family_id: 'not-a-uuid', token_version: 0 }],
     ])('parseAndValidateJwtPayload rejects %s', (_desc, payload) => {
       expect(parseAndValidateJwtPayload(payload)).toBeNull();
     });
@@ -551,6 +556,7 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
         user_id: '  user-123  ',
         token_type: 'access',
         jti: '  jti-456  ',
+        family_id: '  550e8400-e29b-41d4-a716-446655440000  ',
         token_version: 2,
         sub: '  user-123  ',
         iss: 'skilltojob-api',
@@ -559,6 +565,7 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
       expect(parsed).not.toBeNull();
       expect(parsed!.user_id).toBe('user-123');
       expect(parsed!.jti).toBe('jti-456');
+      expect(parsed!.family_id).toBe('550e8400-e29b-41d4-a716-446655440000');
       expect(parsed!.sub).toBe('user-123');
       expect(parsed!.token_version).toBe(2);
       expect(parsed!.token_type).toBe('access');
@@ -645,16 +652,22 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
       expect(refreshed.status).toBe(200);
       expect(refreshed.data.access).toBeDefined();
 
-      // Old refresh token is blacklisted
+      // New access token works prior to replay
+      const meRefreshed = await api<UserRecord>('/api/v1/auth/me/', { token: refreshed.data.access });
+      expect(meRefreshed.status).toBe(200);
+
+      // Old refresh token is rejected and revokes the family on replay
       const replayed = await api('/api/v1/auth/refresh/', {
         method: 'POST',
         body: JSON.stringify({ refresh: reg.data.tokens.refresh }),
       });
       expect(replayed.status).toBe(401);
 
-      // New access token works
-      const meRefreshed = await api<UserRecord>('/api/v1/auth/me/', { token: refreshed.data.access });
-      expect(meRefreshed.status).toBe(200);
+      // Descendant access token is also rejected once replay revokes the family
+      const meAfterReplay = await api<UserRecord>('/api/v1/auth/me/', {
+        token: refreshed.data.access,
+      });
+      expect(meAfterReplay.status).toBe(401);
     });
 
     it('logs in with seeded credentials and authenticates cleanly', async () => {

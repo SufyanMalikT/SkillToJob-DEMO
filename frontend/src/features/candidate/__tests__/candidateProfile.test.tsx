@@ -86,15 +86,34 @@ describe('CandidateProfilePage', () => {
     });
   }
 
-  it('shows loading state and renders error state when initial load fails', async () => {
-    fetchMock.mockImplementation(async () => jsonResponse({ detail: 'Server error' }, 500));
+  it('shows loading state, renders error state when initial load fails, and retries cleanly', async () => {
+    const user = userEvent.setup();
+    let shouldFail = true;
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (shouldFail) {
+        return jsonResponse({ detail: 'Server error' }, 500);
+      }
+      if (url.endsWith('/v1/candidate/profile/')) {
+        return jsonResponse(baseProfile);
+      }
+      if (url.endsWith('/v1/skills/')) {
+        return jsonResponse(catalog);
+      }
+      return jsonResponse([]);
+    });
 
     render(<CandidateProfilePage />);
     expect(screen.getByRole('status')).toHaveTextContent('Loading candidate profile...');
     expect(await screen.findByRole('alert')).toHaveTextContent('Server error');
+
+    shouldFail = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Alice Builder')).toBeInTheDocument();
   });
 
-  it('renders empty states and supports profile editing', async () => {
+  it('renders empty states and supports profile editing including visibility controls', async () => {
     const user = userEvent.setup();
     mockInitialLoad();
 
@@ -128,10 +147,12 @@ describe('CandidateProfilePage', () => {
     const headlineInput = screen.getByLabelText('Headline');
     await user.clear(headlineInput);
     await user.type(headlineInput, 'Staff Python Engineer');
+    await user.selectOptions(screen.getByLabelText('Profile visibility'), 'EMPLOYERS_ONLY');
     await user.click(screen.getByRole('button', { name: 'Save profile' }));
 
     expect(await screen.findByText('Candidate profile updated.')).toBeInTheDocument();
     expect(screen.getByText('Staff Python Engineer')).toBeInTheDocument();
+    expect(screen.getAllByText('Visibility: Employers Only').length).toBeGreaterThanOrEqual(1);
   });
 
   it('supports education, experience, skills, and certification CRUD with validation', async () => {

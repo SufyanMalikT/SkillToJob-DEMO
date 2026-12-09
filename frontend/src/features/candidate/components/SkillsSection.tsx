@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
+import { ErrorAlert } from '../../../components/ui/StateFeedback';
 import { inputClassName, selectClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
 import { createCandidateSkill, deleteCandidateSkill } from '../candidateApi';
 import type { CandidateSkill, SkillCatalogItem, SkillProficiency } from '../types';
-import { ProfileSectionCard } from './ProfileSectionCard';
+import { ProfileFormField, ProfileSectionCard } from './ProfileSectionCard';
 
 interface SkillsSectionProps {
   catalog: SkillCatalogItem[];
@@ -14,11 +16,16 @@ interface SkillsSectionProps {
 }
 
 export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) {
+  const inRouter = useInRouterContext();
   const [selectedSkillId, setSelectedSkillId] = useState('');
   const [proficiency, setProficiency] = useState<SkillProficiency>('INTERMEDIATE');
   const [yearsExp, setYearsExp] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const verifiedCount = items.filter((item) => item.is_verified).length;
+  const selfReportedCount = items.length - verifiedCount;
 
   const handleAddCandidateSkill = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -48,41 +55,51 @@ export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) 
 
   const handleRemove = async (id: string) => {
     setError(null);
+    setRemovingId(id);
     try {
       await deleteCandidateSkill(id);
       onChange(items.filter((item) => item.id !== id));
     } catch (err) {
       setError(err instanceof AuthApiError ? err.message : 'Unable to remove skill.');
+    } finally {
+      setRemovingId(null);
     }
   };
 
   return (
     <ProfileSectionCard
+      id="skills"
       title="Skills (Self-Reported)"
-      subtitle="Select canonical skills to declare self-reported experience. Skills become verified after passing related assessments."
-    >
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-status-danger/35 bg-status-danger/10 px-3 py-2 text-sm text-rose-200"
-        >
-          {error}
+      subtitle="Declare canonical skills on your profile. Verification badges are granted separately when you pass practical assessments."
+      badge={
+        <div className="flex flex-wrap gap-1.5">
+          {verifiedCount > 0 && <Badge variant="verified">{verifiedCount} Verified</Badge>}
+          <Badge variant="self-reported">{selfReportedCount} Self-reported</Badge>
         </div>
-      )}
+      }
+      action={
+        inRouter ? (
+          <Link
+            to="/assessments"
+            className="text-xs font-semibold text-accent-primary hover:underline"
+          >
+            Verify via assessments
+          </Link>
+        ) : null
+      }
+    >
+      {error && <ErrorAlert message={error} className="mb-4" />}
 
       <form
         onSubmit={handleAddCandidateSkill}
-        className="mb-5 grid grid-cols-1 gap-3 rounded-xl border border-line-subtle bg-canvas/70 p-4 sm:grid-cols-4"
+        className="mb-5 grid grid-cols-1 gap-3 rounded-[var(--radius-panel)] border border-line-subtle bg-subtle/60 p-4 sm:grid-cols-4"
       >
-        <div>
-          <label htmlFor="skill-select" className="block text-xs font-medium text-ink-secondary">
-            Skill
-          </label>
+        <ProfileFormField id="skill-select" label="Skill" requirement="required">
           <select
             id="skill-select"
             value={selectedSkillId}
             onChange={(e) => setSelectedSkillId(e.target.value)}
-            className={`mt-1 ${selectClassName}`}
+            className={selectClassName}
           >
             <option value="">Select skill...</option>
             {catalog.map((skill) => (
@@ -91,32 +108,23 @@ export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) 
               </option>
             ))}
           </select>
-        </div>
+        </ProfileFormField>
 
-        <div>
-          <label
-            htmlFor="skill-proficiency"
-            className="block text-xs font-medium text-ink-secondary"
-          >
-            Proficiency
-          </label>
+        <ProfileFormField id="skill-proficiency" label="Proficiency">
           <select
             id="skill-proficiency"
             value={proficiency}
             onChange={(e) => setProficiency(e.target.value as SkillProficiency)}
-            className={`mt-1 ${selectClassName}`}
+            className={selectClassName}
           >
             <option value="BEGINNER">Beginner</option>
             <option value="INTERMEDIATE">Intermediate</option>
             <option value="ADVANCED">Advanced</option>
             <option value="EXPERT">Expert</option>
           </select>
-        </div>
+        </ProfileFormField>
 
-        <div>
-          <label htmlFor="skill-years" className="block text-xs font-medium text-ink-secondary">
-            Years (optional)
-          </label>
+        <ProfileFormField id="skill-years" label="Years (optional)">
           <input
             id="skill-years"
             type="number"
@@ -125,29 +133,32 @@ export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) 
             step="0.5"
             value={yearsExp}
             onChange={(e) => setYearsExp(e.target.value)}
-            className={`mt-1 ${inputClassName}`}
+            className={inputClassName}
           />
-        </div>
+        </ProfileFormField>
 
         <div className="flex items-end">
           <Button type="submit" disabled={isSubmitting} className="w-full">
-            Add skill
+            {isSubmitting ? 'Adding...' : 'Add skill'}
           </Button>
         </div>
       </form>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line-subtle bg-canvas/40 px-4 py-6 text-center">
-          <p className="text-sm text-ink-muted">No skills added yet.</p>
+        <div className="rounded-[var(--radius-panel)] border border-dashed border-line-subtle bg-subtle/40 px-5 py-7 text-center">
+          <p className="text-sm font-medium text-ink-secondary">No skills added yet.</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            Select a skill above to declare your proficiency and experience.
+          </p>
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {items.map((item) => (
             <li
               key={item.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-line-subtle bg-canvas/70 p-3.5"
+              className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle/60 p-3.5"
             >
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink-primary">
                   {item.skill.name}{' '}
                   <span className="text-xs font-normal text-ink-muted">
@@ -157,7 +168,7 @@ export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) 
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <Badge variant="neutral">{item.proficiency_level}</Badge>
                   {item.years_of_experience !== null && (
-                    <span className="font-mono text-xs text-ink-secondary">
+                    <span className="font-mono text-xs text-ink-secondary tabular-nums">
                       {item.years_of_experience} yrs
                     </span>
                   )}
@@ -166,8 +177,13 @@ export function SkillsSection({ catalog, items, onChange }: SkillsSectionProps) 
                   </Badge>
                 </div>
               </div>
-              <Button variant="danger" size="sm" onClick={() => handleRemove(item.id)}>
-                Remove
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={removingId === item.id}
+                onClick={() => handleRemove(item.id)}
+              >
+                {removingId === item.id ? 'Removing...' : 'Remove'}
               </Button>
             </li>
           ))}

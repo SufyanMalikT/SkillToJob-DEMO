@@ -2,8 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
+import { Pagination } from '../../../components/ui/Pagination';
 import { Skeleton } from '../../../components/ui/Skeleton';
+import { EmptyState, ErrorAlert } from '../../../components/ui/StateFeedback';
 import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
 import { listSkillCatalog } from '../../candidate/candidateApi';
@@ -97,25 +100,35 @@ export function AssessmentDiscoveryPage() {
   };
 
   const hasActiveFilters = Boolean(appliedSearch || selectedSkill || selectedDifficulty);
+  const derivedTotalPages = data
+    ? (data.total_pages ?? (data.next ? page + 1 : page))
+    : 1;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-col gap-4 border-b border-line-subtle pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
-            Assessment Engine
+          <p className="text-xs font-semibold tracking-wide text-accent-primary uppercase">
+            Skill Verification
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink-primary sm:text-3xl">
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-ink-primary sm:text-3xl">
             Practical Skill Assessments
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-secondary">
-            Explore published practical assessments linked to catalog skills, review evaluation
-            criteria, and start timed workspace attempts.
+            Complete standardized practical evaluations linked to catalog skills to build verifiable
+            evidence on your Skill Passport.
           </p>
         </div>
-      </div>
 
-      <Card className="p-5">
+        <Link
+          to="/candidate/passport"
+          className={buttonClassNames({ variant: 'secondary', size: 'sm', className: 'shrink-0 self-start sm:self-auto' })}
+        >
+          View Skill Passport
+        </Link>
+      </header>
+
+      <Card className="p-4 sm:p-5">
         <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 gap-4 md:grid-cols-12">
           <div className="md:col-span-5">
             <label htmlFor="assessment-search" className={labelClassName}>
@@ -187,7 +200,7 @@ export function AssessmentDiscoveryPage() {
             </select>
           </div>
 
-          <div className="flex items-end gap-2 md:col-span-2">
+          <div className="flex items-end md:col-span-2">
             <Button type="submit" variant="primary" className="w-full">
               Search
             </Button>
@@ -196,9 +209,14 @@ export function AssessmentDiscoveryPage() {
 
         {hasActiveFilters && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle pt-3">
-            <p className="text-xs text-ink-muted">
+            <p className="text-xs text-ink-secondary">
               Showing filtered results
-              {appliedSearch ? ` matching "${appliedSearch}"` : ''}
+              {appliedSearch ? (
+                <>
+                  {' '}
+                  matching <span className="font-medium text-ink-primary">&ldquo;{appliedSearch}&rdquo;</span>
+                </>
+              ) : null}
             </p>
             <Button variant="ghost" size="sm" onClick={handleResetFilters}>
               Clear filters
@@ -208,156 +226,171 @@ export function AssessmentDiscoveryPage() {
       </Card>
 
       {error && (
-        <Card className="border-status-danger/40 bg-status-danger/10 p-5" role="alert">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium text-rose-200">{error}</p>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setLoading(true);
-                setError(null);
-                setReloadTick((prev) => prev + 1);
-              }}
-            >
-              Retry
-            </Button>
-          </div>
-        </Card>
+        <ErrorAlert
+          message={error}
+          onRetry={() => {
+            setLoading(true);
+            setError(null);
+            setReloadTick((prev) => prev + 1);
+          }}
+        />
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {[0, 1, 2, 3].map((item) => (
-            <Card key={item} className="space-y-4 p-6">
-              <Skeleton className="h-5 w-2/3" />
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-5/6" />
+        <div className="space-y-3" role="status" aria-label="Loading assessments">
+          <span className="sr-only">Loading assessments...</span>
+          {[0, 1, 2].map((item) => (
+            <Card key={item} className="space-y-3 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <Skeleton className="h-5 w-1/3" />
+                <Skeleton className="h-5 w-24" />
+              </div>
+              <Skeleton className="h-4 w-4/5" />
               <div className="flex gap-2">
-                <Skeleton className="h-6 w-20" />
-                <Skeleton className="h-6 w-24" />
+                <Skeleton className="h-5 w-20" />
+                <Skeleton className="h-5 w-24" />
               </div>
             </Card>
           ))}
         </div>
       ) : data && data.results.length > 0 ? (
         <>
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {data.results.map((assessment) => (
-              <Card key={assessment.id} interactive className="flex flex-col justify-between p-6">
-                <div>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h2 className="text-lg font-semibold text-ink-primary">{assessment.title}</h2>
-                    <DifficultyBadge difficulty={assessment.difficulty} />
+          <div className="space-y-3">
+            {data.results.map((assessment) => {
+              const hasActiveAttempt = Boolean(assessment.active_attempt_id);
+              const attemptsRemaining = Math.max(
+                0,
+                assessment.max_attempts - assessment.attempts_used,
+              );
+              const isLimitReached = !hasActiveAttempt && attemptsRemaining === 0;
+
+              return (
+                <Card
+                  key={assessment.id}
+                  interactive
+                  className={`p-5 sm:p-6 ${
+                    hasActiveAttempt
+                      ? 'border-l-[3px] border-l-status-evidence'
+                      : isLimitReached
+                        ? 'bg-subtle/60'
+                        : ''
+                  }`}
+                >
+                  <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-semibold tracking-tight text-ink-primary">
+                          <Link
+                            to={`/assessments/${assessment.id}`}
+                            className="hover:text-accent-primary hover:underline"
+                          >
+                            {assessment.title}
+                          </Link>
+                        </h2>
+                        <DifficultyBadge difficulty={assessment.difficulty} />
+                        {hasActiveAttempt ? (
+                          <Badge variant="evidence">Attempt in progress</Badge>
+                        ) : isLimitReached ? (
+                          <Badge variant="neutral">Attempt limit reached</Badge>
+                        ) : (
+                          <Badge variant="accent">Available</Badge>
+                        )}
+                      </div>
+
+                      <p className="max-w-3xl text-sm leading-relaxed text-ink-secondary">
+                        {assessment.description}
+                      </p>
+
+                      {assessment.skills.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="mr-1 text-xs font-medium text-ink-muted">Skills:</span>
+                          {assessment.skills.map((skill) => (
+                            <Badge key={skill.id} variant="neutral">
+                              {skill.name}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-4 border-t border-line-subtle pt-4 lg:w-auto lg:shrink-0 lg:items-end lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4 lg:grid-cols-2 lg:text-right">
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Duration
+                          </dt>
+                          <dd className="mt-0.5 font-semibold text-ink-primary tabular-nums">
+                            {assessment.duration_minutes} min
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">Tasks</dt>
+                          <dd className="mt-0.5 font-semibold text-ink-primary tabular-nums">
+                            {assessment.task_count}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Attempts
+                          </dt>
+                          <dd className="mt-0.5 font-semibold text-ink-primary tabular-nums">
+                            {assessment.attempts_used} / {assessment.max_attempts}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">Pass</dt>
+                          <dd className="mt-0.5 font-semibold text-ink-primary tabular-nums">
+                            {assessment.passing_score}%
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/assessments/${assessment.id}`}
+                          className={buttonClassNames({
+                            variant: isLimitReached ? 'secondary' : 'primary',
+                            size: 'sm',
+                          })}
+                        >
+                          {hasActiveAttempt ? 'Review & Resume' : 'View Assessment'}
+                        </Link>
+                      </div>
+                    </div>
                   </div>
-
-                  <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">
-                    {assessment.description}
-                  </p>
-
-                  {assessment.skills.length > 0 && (
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {assessment.skills.map((skill) => (
-                        <Badge key={skill.id} variant="accent">
-                          {skill.name}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-6 border-t border-line-subtle pt-4">
-                  <div className="grid grid-cols-3 gap-2 text-xs text-ink-muted">
-                    <div>
-                      <span className="block font-mono text-[11px] uppercase">Duration</span>
-                      <span className="mt-0.5 block font-semibold text-ink-primary">
-                        {assessment.duration_minutes} min
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block font-mono text-[11px] uppercase">Tasks</span>
-                      <span className="mt-0.5 block font-semibold text-ink-primary">
-                        {assessment.task_count}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block font-mono text-[11px] uppercase">Attempts</span>
-                      <span className="mt-0.5 block font-semibold text-ink-primary">
-                        {assessment.attempts_used} / {assessment.max_attempts}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                    {assessment.active_attempt_id ? (
-                      <Badge variant="evidence">Attempt in progress</Badge>
-                    ) : (
-                      <span className="font-mono text-xs text-ink-muted">
-                        Passing score: {assessment.passing_score}%
-                      </span>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <Link
-                        to={`/assessments/${assessment.id}`}
-                        className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-accent-bright"
-                      >
-                        {assessment.active_attempt_id ? 'Review & Resume' : 'View Assessment'}
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            ))}
+                </Card>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
-            <p className="text-xs text-ink-muted">
-              Page {page} · {data.count} published assessment{data.count === 1 ? '' : 's'}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!data.previous}
-                onClick={() => {
-                  setLoading(true);
-                  setPage((prev) => Math.max(1, prev - 1));
-                }}
-              >
-                Previous
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!data.next}
-                onClick={() => {
-                  setLoading(true);
-                  setPage((prev) => prev + 1);
-                }}
-              >
-                Next
-              </Button>
-            </div>
-          </div>
+          <Pagination
+            page={page}
+            totalPages={derivedTotalPages}
+            totalCount={data.count}
+            itemLabel="published assessment"
+            onPageChange={(nextPage) => {
+              setLoading(true);
+              setPage(nextPage);
+            }}
+          />
         </>
       ) : (
         !error && (
-          <Card className="p-8 text-center">
-            <h2 className="text-base font-semibold text-ink-primary">No assessments found</h2>
-            <p className="mt-2 text-sm text-ink-secondary">
-              {hasActiveFilters
+          <EmptyState
+            title="No assessments found"
+            description={
+              hasActiveFilters
                 ? 'No published assessments match your current search or filter criteria.'
-                : 'No published assessments are available yet. Check back soon.'}
-            </p>
-            {hasActiveFilters && (
-              <div className="mt-4">
+                : 'No published assessments are available yet. Check back soon.'
+            }
+            action={
+              hasActiveFilters ? (
                 <Button variant="secondary" size="sm" onClick={handleResetFilters}>
                   Reset filters
                 </Button>
-              </div>
-            )}
-          </Card>
+              ) : undefined
+            }
+          />
         )
       )}
     </div>

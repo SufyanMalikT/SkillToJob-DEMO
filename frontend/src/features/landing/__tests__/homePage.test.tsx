@@ -67,6 +67,9 @@ describe('Homepage & Public Navigation', () => {
     expect(screen.getByText('Self-Reported Skills')).toBeInTheDocument();
     expect(screen.getByText('Skills Supported by Evidence')).toBeInTheDocument();
     expect(screen.getByText('Formally Verified Skills')).toBeInTheDocument();
+    expect(screen.getByText('Example Skill Passport Record')).toBeInTheDocument();
+    expect(screen.queryByText(/Planned milestone/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Discovery Coming Soon/i)).not.toBeInTheDocument();
   });
 
   it('toggles responsive mobile navigation menu', async () => {

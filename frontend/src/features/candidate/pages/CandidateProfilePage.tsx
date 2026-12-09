@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
+import { Badge } from '../../../components/ui/Badge';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
+import { ErrorAlert } from '../../../components/ui/StateFeedback';
 import { AuthApiError } from '../../auth/authApi';
+import { visibilityLabels } from '../../passport/formatters';
 import {
   getCandidateProfile,
   listCandidateSkills,
@@ -35,6 +39,7 @@ export function CandidateProfilePage() {
   const inRouter = useInRouterContext();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
@@ -59,6 +64,7 @@ export function CandidateProfilePage() {
         setSkills(candSkills);
         setCatalog(skillCat);
         setCertifications(certs);
+        setError(null);
       } catch (err) {
         if (isMounted) {
           setError(err instanceof AuthApiError ? err.message : 'Unable to load candidate profile.');
@@ -75,7 +81,7 @@ export function CandidateProfilePage() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [reloadTick]);
 
   if (isLoading) {
     return (
@@ -99,51 +105,94 @@ export function CandidateProfilePage() {
 
   if (error || !profile) {
     return (
-      <div
-        role="alert"
-        className="rounded-xl border border-status-danger/35 bg-status-danger/10 p-6 text-sm text-rose-200"
-      >
-        {error || 'Candidate profile could not be loaded.'}
-      </div>
+      <ErrorAlert
+        message={error || 'Candidate profile could not be loaded.'}
+        detail="Check your connection or try reloading your candidate profile."
+        onRetry={() => {
+          setIsLoading(true);
+          setError(null);
+          setReloadTick((prev) => prev + 1);
+        }}
+      />
     );
   }
 
+  const sectionLinks = [
+    { href: '#overview', label: 'Overview' },
+    { href: '#skills', label: `Skills (${skills.length})` },
+    { href: '#education', label: `Education (${educations.length})` },
+    { href: '#experience', label: `Experience (${experiences.length})` },
+    { href: '#certifications', label: `Certifications (${certifications.length})` },
+  ];
+
+  const completenessChecks = [
+    Boolean(profile.headline.trim()),
+    Boolean(profile.bio.trim()),
+    Boolean(profile.location.trim()),
+    skills.length > 0,
+    educations.length > 0 || experiences.length > 0,
+  ];
+  const completedCount = completenessChecks.filter(Boolean).length;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-semibold tracking-wide text-accent-primary uppercase">
             Candidate Record
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink-primary">
+          <h1 className="text-2xl font-semibold tracking-tight text-ink-primary sm:text-3xl">
             Candidate Profile
           </h1>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Manage your professional overview, education, experience, self-reported skills, and
-            credentials.
+          <p className="text-sm text-ink-secondary">
+            Manage your professional overview, privacy visibility, education, experience,
+            self-reported skills, and credentials.
           </p>
         </div>
         {inRouter ? (
           <Link
             to="/candidate/passport"
-            className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition hover:border-line-strong"
+            className={buttonClassNames({ variant: 'secondary', size: 'md' })}
           >
             View Skill Passport
           </Link>
         ) : (
           <a
             href="/candidate/passport"
-            className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition hover:border-line-strong"
+            className={buttonClassNames({ variant: 'secondary', size: 'md' })}
           >
             View Skill Passport
           </a>
         )}
-      </div>
+      </header>
+
+      <Card className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+        <nav aria-label="Profile sections" className="flex flex-wrap items-center gap-2">
+          {sectionLinks.map((section) => (
+            <a
+              key={section.href}
+              href={section.href}
+              className="rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+            >
+              {section.label}
+            </a>
+          ))}
+        </nav>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <Badge variant={profile.visibility === 'PRIVATE' ? 'neutral' : 'accent'}>
+            Visibility: {visibilityLabels[profile.visibility]}
+          </Badge>
+          <span className="font-mono text-ink-muted tabular-nums">
+            {completedCount}/5 profile checks
+          </span>
+        </div>
+      </Card>
 
       <ProfileOverviewSection profile={profile} onUpdated={setProfile} />
+      <SkillsSection catalog={catalog} items={skills} onChange={setSkills} />
       <EducationSection items={educations} onChange={setEducations} />
       <ExperienceSection items={experiences} onChange={setExperiences} />
-      <SkillsSection catalog={catalog} items={skills} onChange={setSkills} />
       <CertificationsSection items={certifications} onChange={setCertifications} />
     </div>
   );

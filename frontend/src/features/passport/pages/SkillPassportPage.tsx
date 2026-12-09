@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from '../../../components/ui/Button';
+import { Badge } from '../../../components/ui/Badge';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
+import { EmptyState, ErrorAlert } from '../../../components/ui/StateFeedback';
 import { AuthApiError } from '../../auth/authApi';
 import { AssessmentHistorySection } from '../components/AssessmentHistorySection';
 import { PassportHeader } from '../components/PassportHeader';
@@ -79,29 +81,15 @@ export function SkillPassportPage() {
 
   if (error || !passport) {
     return (
-      <Card className="border-status-danger/40 bg-status-danger/10 p-6" role="alert">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-rose-200">
-              {error ?? 'Skill Passport could not be loaded.'}
-            </p>
-            <p className="text-xs text-rose-200/80">
-              Check your connection or sign in with a candidate account and try again.
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setLoading(true);
-              setError(null);
-              setReloadTick((prev) => prev + 1);
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      </Card>
+      <ErrorAlert
+        message={error ?? 'Skill Passport could not be loaded.'}
+        detail="Check your connection or sign in with a candidate account and try again."
+        onRetry={() => {
+          setLoading(true);
+          setError(null);
+          setReloadTick((prev) => prev + 1);
+        }}
+      />
     );
   }
 
@@ -115,28 +103,64 @@ export function SkillPassportPage() {
       <PassportHeader profile={passport.profile} />
       <PassportSummary summary={passport.summary} />
 
-      {isEmptyPassport ? (
-        <Card className="p-8 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">Your Skill Passport is empty</h2>
-          <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-ink-secondary">
-            Add self-reported skills in your Candidate Profile or complete a published assessment to
-            begin building evidence-backed credentials.
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              to="/assessments"
-              className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-accent-bright"
-            >
-              Browse Assessments
-            </Link>
-            <Link
-              to="/candidate/profile"
-              className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-4 py-2 text-sm font-semibold text-ink-primary transition-colors hover:border-line-strong hover:bg-surface-hover"
-            >
-              Edit Candidate Profile
-            </Link>
+      {!isEmptyPassport && (
+        <Card
+          className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5"
+          aria-label="Verification trust tiers"
+        >
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-secondary">
+            <span className="inline-flex items-center gap-2">
+              <Badge variant="verified">Verified</Badge>
+              <span>Passed rubric or automated assessment</span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <Badge variant="evidence">Evidence / Pending</Badge>
+              <span>Submitted assessment artifact under review</span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <Badge variant="self-reported">Self-reported</Badge>
+              <span>Unverified candidate declaration</span>
+            </span>
           </div>
+
+          <nav aria-label="Passport sections" className="flex flex-wrap items-center gap-2">
+            <a
+              href="#verified-skills"
+              className="rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+            >
+              Verified ({passport.verified_skills.length})
+            </a>
+            <a
+              href="#self-reported-skills"
+              className="rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+            >
+              Self-Reported ({passport.self_reported_skills.length})
+            </a>
+            <a
+              href="#assessment-history"
+              className="rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+            >
+              History ({passport.assessment_history.length})
+            </a>
+          </nav>
         </Card>
+      )}
+
+      {isEmptyPassport ? (
+        <EmptyState
+          title="Your Skill Passport is empty"
+          description="Add self-reported skills in your Candidate Profile or complete a published assessment to begin building evidence-backed credentials."
+          action={
+            <>
+              <Link to="/assessments" className={buttonClassNames({ variant: 'primary' })}>
+                Browse Assessments
+              </Link>
+              <Link to="/candidate/profile" className={buttonClassNames({ variant: 'secondary' })}>
+                Edit Candidate Profile
+              </Link>
+            </>
+          }
+        />
       ) : (
         <>
           <VerifiedSkillsSection items={passport.verified_skills} />

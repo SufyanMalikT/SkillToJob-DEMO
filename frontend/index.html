@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -9,6 +9,20 @@
       content="Global Skill-To-Job OS (Talent Passport) — Prove your practical abilities through verifiable tasks and build a trusted Skill Passport."
     />
     <title>Global Skill-To-Job OS — Talent Passport</title>
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('skilltojob_theme');
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = stored === 'dark' || (!stored && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {
+          document.documentElement.classList.remove('dark');
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -16,7 +30,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-canvas text-ink-primary antialiased selection:bg-accent-primary/30 selection:text-ink-primary">
+  <body class="bg-canvas text-ink-primary antialiased selection:bg-accent-primary/20 selection:text-ink-primary">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

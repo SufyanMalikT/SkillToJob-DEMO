@@ -78,7 +78,7 @@ export function ConfirmDialog({
           onCancel();
         }
       }}
-      className="m-auto w-[min(92vw,28rem)] rounded-[var(--radius-panel)] border border-line-strong bg-surface p-6 text-ink-primary shadow-[var(--shadow-panel)] backdrop:bg-canvas/80 backdrop:backdrop-blur-xs"
+      className="m-auto w-[min(92vw,28rem)] rounded-[var(--radius-panel)] border border-line-subtle bg-surface p-6 text-ink-primary shadow-[var(--shadow-elevated)] backdrop:bg-black/50"
     >
       <h2 id={titleId} className="text-lg font-semibold text-ink-primary">
         {title}

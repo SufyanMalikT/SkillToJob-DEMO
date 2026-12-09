@@ -1,6 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { BrandLogo } from '../../../components/common/BrandLogo';
-import { Card } from '../../../components/ui/Card';
+import { AuthPageShell } from '../components/AuthPageShell';
 import { LoginForm } from '../components/LoginForm';
 import { getDashboardPathForRole } from '../roleRoutes';
 import type { LoginPayload } from '../types';
@@ -19,36 +18,23 @@ export function LoginPage() {
   };
 
   return (
-    <main className="bg-network-grid flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-12">
-      <div className="mb-6">
-        <Link to="/" aria-label="Return to Global Skill-To-Job OS homepage">
-          <BrandLogo />
-        </Link>
-      </div>
-
-      <Card className="w-full max-w-md p-8">
-        <p className="font-mono text-xs font-medium tracking-widest text-accent-bright uppercase">
-          Account Access
-        </p>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink-primary">Sign in</h1>
-        <p className="mt-1.5 text-sm text-ink-secondary">
-          Access your Talent Passport or employer workspace.
-        </p>
-
-        <div className="mt-6">
-          <LoginForm onSubmit={handleLogin} />
-        </div>
-
-        <p className="mt-6 text-center text-sm text-ink-secondary">
+    <AuthPageShell
+      eyebrow="Account Access"
+      title="Sign in"
+      description="Access your Skill Passport, practical assessments, or employer workspace."
+      footer={
+        <p>
           New to Global Skill-To-Job OS?{' '}
           <Link
             to="/register"
-            className="font-semibold text-accent-bright underline-offset-4 hover:underline"
+            className="font-semibold text-accent-primary underline-offset-4 hover:underline"
           >
             Create an account
           </Link>
         </p>
-      </Card>
-    </main>
+      }
+    >
+      <LoginForm onSubmit={handleLogin} />
+    </AuthPageShell>
   );
 }

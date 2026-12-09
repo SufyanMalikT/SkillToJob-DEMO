@@ -88,6 +88,35 @@ describe('Auth components', () => {
 
     expect(screen.getByText('Passwords do not match.')).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
+
+    const passwordInput = screen.getByLabelText('Password');
+    const confirmInput = screen.getByLabelText('Confirm password');
+    expect(passwordInput).toHaveAttribute('type', 'password');
+    expect(confirmInput).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(passwordInput).toHaveAttribute('type', 'text');
+    expect(confirmInput).toHaveAttribute('type', 'text');
+  });
+
+  it('displays RegisterForm loading state and server field errors', async () => {
+    const user = userEvent.setup();
+    const failingSubmit = vi
+      .fn()
+      .mockRejectedValue(
+        new AuthApiError('Registration failed.', 400, { email: ['Email already registered.'] }),
+      );
+    render(<RegisterForm onSubmit={failingSubmit} />);
+
+    await user.type(screen.getByLabelText('First name'), 'Ada');
+    await user.type(screen.getByLabelText('Last name'), 'Lovelace');
+    await user.type(screen.getByLabelText('Email address'), 'ada@example.com');
+    await user.type(screen.getByLabelText('Password'), 'Str0ng!Pass');
+    await user.type(screen.getByLabelText('Confirm password'), 'Str0ng!Pass');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByText('Registration failed.')).toBeInTheDocument();
+    expect(screen.getByText('Email already registered.')).toBeInTheDocument();
   });
 
   it('redirects unauthenticated users from ProtectedRoute to /login', () => {

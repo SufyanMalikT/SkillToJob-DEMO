@@ -19,7 +19,7 @@ export function VerifiedSkillCard({ item }: VerifiedSkillCardProps) {
   const evidenceListId = useId();
 
   return (
-    <Card className="p-5 sm:p-6">
+    <Card className="overflow-hidden border-l-4 border-l-status-verified p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -45,18 +45,20 @@ export function VerifiedSkillCard({ item }: VerifiedSkillCardProps) {
           {item.evidence_count} supporting assessment{item.evidence_count === 1 ? '' : 's'}
         </span>
         <span aria-hidden="true" className="text-ink-muted">
-          ·
+          /
         </span>
-        <span className="font-mono tabular-nums">Best score: {item.best_percentage}%</span>
+        <span className="font-mono font-medium tabular-nums text-status-verified-fg">
+          Best score: {item.best_percentage}%
+        </span>
         <span aria-hidden="true" className="text-ink-muted">
-          ·
+          /
         </span>
         <span className="font-mono tabular-nums">
           Latest verified: {formatPassportDate(item.latest_verified_at)}
         </span>
       </div>
 
-      <p className="mt-3 text-xs text-ink-secondary">
+      <div className="mt-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle/60 px-3.5 py-2 text-xs text-ink-secondary">
         {item.self_reported ? (
           <>
             Self-reported proficiency:{' '}
@@ -73,11 +75,13 @@ export function VerifiedSkillCard({ item }: VerifiedSkillCardProps) {
         ) : (
           <span className="text-ink-muted">No self-reported proficiency declared.</span>
         )}
-      </p>
+      </div>
 
       {expanded && (
         <div id={evidenceListId} className="mt-4 border-t border-line-subtle pt-4">
-          <p className="text-xs font-medium text-ink-muted">Supporting Assessment Evidence</p>
+          <p className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
+            Supporting Assessment Evidence
+          </p>
           <ul className="mt-2 divide-y divide-line-subtle">
             {item.evidence.map((ev) => (
               <li
@@ -90,10 +94,11 @@ export function VerifiedSkillCard({ item }: VerifiedSkillCardProps) {
                       {ev.assessment_title}
                     </span>
                     <DifficultyBadge difficulty={ev.assessment_difficulty} />
+                    <Badge variant="evidence">
+                      {verificationSourceLabels[ev.verification_source]}
+                    </Badge>
                   </div>
                   <p className="text-xs text-ink-muted">
-                    <span>{verificationSourceLabels[ev.verification_source]}</span>
-                    <span aria-hidden="true"> · </span>
                     <span className="font-mono tabular-nums">
                       Submitted {formatPassportDate(ev.submitted_at)}
                     </span>
@@ -105,7 +110,7 @@ export function VerifiedSkillCard({ item }: VerifiedSkillCardProps) {
                 </div>
 
                 <div className="shrink-0 text-left sm:text-right">
-                  <p className="font-mono text-sm font-semibold tabular-nums text-emerald-300">
+                  <p className="font-mono text-sm font-semibold tabular-nums text-status-verified-fg">
                     {ev.final_score} / {ev.total_max_points} pts ({ev.final_percentage}%)
                   </p>
                   <p className="font-mono text-[11px] tabular-nums text-ink-muted">

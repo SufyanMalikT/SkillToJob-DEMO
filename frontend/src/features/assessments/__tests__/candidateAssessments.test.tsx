@@ -767,4 +767,149 @@ describe('Candidate Assessment Flows', () => {
       'Pending final evaluation',
     );
   });
+
+  it('distinguishes available, in-progress, and attempt-limit-reached assessments across discovery and detail views', async () => {
+    const inProgressSummary: CandidateAssessmentSummary = {
+      ...assessmentSummary,
+      id: 'assess-active',
+      title: 'Distributed Caching',
+      attempts_used: 1,
+      active_attempt_id: 'attempt-99',
+    };
+    const exhaustedSummary: CandidateAssessmentSummary = {
+      ...assessmentSummary,
+      id: 'assess-exhausted',
+      title: 'Legacy Systems Migration',
+      attempts_used: 3,
+      max_attempts: 3,
+      active_attempt_id: null,
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/skills/')) {
+        return jsonResponse([]);
+      }
+      if (url.endsWith('/v1/assessments/assess-exhausted/')) {
+        return jsonResponse({
+          ...exhaustedSummary,
+          instructions: 'Review the migration checklist.',
+        });
+      }
+      if (url.endsWith('/v1/assessments/assess-active/')) {
+        return jsonResponse({
+          ...inProgressSummary,
+          instructions: 'Resume caching exercise.',
+        });
+      }
+      if (url.includes('/v1/assessments/')) {
+        return jsonResponse({
+          count: 3,
+          next: null,
+          previous: null,
+          results: [inProgressSummary, assessmentSummary, exhaustedSummary],
+        });
+      }
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    const discoveryRender = render(
+      <MemoryRouter>
+        <AssessmentDiscoveryPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Distributed Caching')).toBeInTheDocument();
+    expect(screen.getByText('Attempt in progress')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review & Resume' })).toHaveAttribute(
+      'href',
+      '/assessments/assess-active',
+    );
+    expect(screen.getByText('Available')).toBeInTheDocument();
+    expect(screen.getByText('Attempt limit reached')).toBeInTheDocument();
+    discoveryRender.unmount();
+
+    const activeDetailRender = render(
+      <MemoryRouter initialEntries={['/assessments/assess-active']}>
+        <Routes>
+          <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Resume Active Attempt' })).toBeEnabled();
+    activeDetailRender.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/assessments/assess-exhausted']}>
+        <Routes>
+          <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Attempt limit reached')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Browse Other Assessments' })).toHaveAttribute(
+      'href',
+      '/assessments',
+    );
+  });
+
+  it('tracks unsaved edits and saved task status badges while switching between attempt tasks', async () => {
+    const user = userEvent.setup();
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.endsWith('/v1/assessments/assess-1/') && method === 'GET') {
+        return jsonResponse(assessmentDetail);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/') && method === 'GET') {
+        return jsonResponse(activeAttempt);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/tasks/') && method === 'GET') {
+        return jsonResponse(protectedTasks);
+      }
+      if (url.endsWith('/v1/attempts/attempt-1/responses/') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body)) as {
+          task_id: string;
+          response_text?: string;
+          selected_option_id?: string;
+        };
+        return jsonResponse({
+          id: `resp-${body.task_id}`,
+          attempt: 'attempt-1',
+          task_id: body.task_id,
+          response_text: body.response_text ?? '',
+          selected_option_id: body.selected_option_id ?? '',
+          last_saved_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        });
+      }
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/assessments/assess-1/attempt/attempt-1']}>
+        <Routes>
+          <Route path="/assessments/:id/attempt/:attemptId" element={<AssessmentAttemptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findAllByText('0/2 saved')).length).toBeGreaterThanOrEqual(1);
+    await user.click(screen.getByRole('radio', { name: '201 Created' }));
+
+    expect(screen.getByText('Unsaved edits')).toBeInTheDocument();
+    expect(screen.getByText('1 unsaved')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save Progress' }));
+
+    expect((await screen.findAllByText('1/2 saved')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Unsaved edits')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Saved').length).toBeGreaterThanOrEqual(2);
+  });
 });

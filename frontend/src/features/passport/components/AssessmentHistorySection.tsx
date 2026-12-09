@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { SectionHeader } from '../../../components/common/SectionHeader';
 import { Badge } from '../../../components/ui/Badge';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
 import { formatPassportDate } from '../formatters';
 import type { PassportHistoryItem } from '../types';
@@ -20,14 +21,18 @@ function renderStatusBadge(item: PassportHistoryItem) {
     return <Badge variant="verified">Passed</Badge>;
   }
   if (item.passed === false) {
-    return <Badge variant="self-reported">Not Passed</Badge>;
+    return <Badge variant="danger">Not Passed</Badge>;
   }
   return <Badge variant="neutral">{item.status}</Badge>;
 }
 
 export function AssessmentHistorySection({ items }: AssessmentHistorySectionProps) {
   return (
-    <section aria-labelledby="passport-history-heading" className="space-y-4">
+    <section
+      id="assessment-history"
+      aria-labelledby="passport-history-heading"
+      className="scroll-mt-6 space-y-4"
+    >
       <SectionHeader
         eyebrow="Submission Record"
         title="Assessment History"
@@ -50,7 +55,7 @@ export function AssessmentHistorySection({ items }: AssessmentHistorySectionProp
                 key={item.submission_id}
                 className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h3 className="text-sm font-semibold text-ink-primary">
                       {item.assessment_title}
@@ -77,11 +82,15 @@ export function AssessmentHistorySection({ items }: AssessmentHistorySectionProp
                     {item.results_disclosed !== false &&
                     item.final_score !== null &&
                     item.final_percentage !== null ? (
-                      <p className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
+                      <p
+                        className={`font-mono text-sm font-semibold tabular-nums ${
+                          item.passed === true ? 'text-status-verified-fg' : 'text-ink-primary'
+                        }`}
+                      >
                         {item.final_score} / {item.total_max_points} pts ({item.final_percentage}%)
                       </p>
                     ) : item.status === 'PENDING_EVALUATION' ? (
-                      <p className="font-mono text-xs text-ink-muted">
+                      <p className="font-mono text-xs text-status-evidence-fg">
                         {item.retake_window_closed === false
                           ? 'Awaiting evaluation · Retakes open'
                           : 'Awaiting evaluation'}
@@ -98,7 +107,11 @@ export function AssessmentHistorySection({ items }: AssessmentHistorySectionProp
 
                   <Link
                     to={`/assessments/${item.assessment_id}/attempt/${item.attempt_id}`}
-                    className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-ink-primary transition-colors hover:border-line-strong hover:bg-surface-hover"
+                    className={buttonClassNames({
+                      variant: 'secondary',
+                      size: 'sm',
+                      className: 'whitespace-nowrap',
+                    })}
                   >
                     View Attempt
                   </Link>

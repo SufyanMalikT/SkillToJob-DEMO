@@ -16,6 +16,26 @@ export type ResultDisclosureStatus =
   | 'PENDING_EVALUATION'
   | 'WITHHELD_RETAKES_OPEN'
   | 'DISCLOSED';
+export type TokenType = 'access' | 'refresh';
+export type RevocationReason = 'ROTATED' | 'LOGOUT' | 'FAMILY_REVOKED';
+
+export interface RevokedTokenEntry {
+  jti: string;
+  userId: string;
+  familyId: string;
+  tokenType: TokenType;
+  expiresAt: number;
+  reason: RevocationReason;
+}
+
+export interface AuthSessionFamily {
+  familyId: string;
+  userId: string;
+  currentRefreshJti: string;
+  createdAt: number;
+  isRevoked: boolean;
+  expiresAt: number;
+}
 
 export interface AssessmentAttemptWindowState {
   candidateId: string;
@@ -327,7 +347,8 @@ export const store = {
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
   skillEvidence: new Map<string, SkillEvidenceRecord>(),
   shortlists: new Map<string, EmployerShortlistRecord>(),
-  blacklistedRefreshTokens: new Set<string>(),
+  revokedTokenJtis: new Map<string, RevokedTokenEntry>(),
+  tokenFamilies: new Map<string, AuthSessionFamily>(),
 };
 
 export function nowIso(): string {
@@ -847,6 +868,36 @@ export function shouldSeedDemoData(env: NodeJS.ProcessEnv = process.env): boolea
   return true;
 }
 
+/**
+ * Removes expired token revocation records and expired session families.
+ * Note: In-memory token families and revocation records are lost on process
+ * restart and are not shared across multiple server instances; multi-instance
+ * deployments require persistent shared storage in a later milestone.
+ */
+export function pruneExpiredRevocations(
+  nowSeconds = Math.floor(Date.now() / 1000),
+): { prunedRevokedTokens: number; prunedFamilies: number } {
+  const cutoff = Number.isFinite(nowSeconds) ? nowSeconds : Math.floor(Date.now() / 1000);
+
+  let prunedRevokedTokens = 0;
+  for (const [jti, entry] of store.revokedTokenJtis.entries()) {
+    if (entry.expiresAt <= cutoff) {
+      store.revokedTokenJtis.delete(jti);
+      prunedRevokedTokens += 1;
+    }
+  }
+
+  let prunedFamilies = 0;
+  for (const [familyId, family] of store.tokenFamilies.entries()) {
+    if (family.expiresAt <= cutoff) {
+      store.tokenFamilies.delete(familyId);
+      prunedFamilies += 1;
+    }
+  }
+
+  return { prunedRevokedTokens, prunedFamilies };
+}
+
 export function clearStore(): void {
   store.users.clear();
   store.profiles.clear();
@@ -864,7 +915,8 @@ export function clearStore(): void {
   store.evaluations.clear();
   store.skillEvidence.clear();
   store.shortlists.clear();
-  store.blacklistedRefreshTokens.clear();
+  store.revokedTokenJtis.clear();
+  store.tokenFamilies.clear();
 }
 
 export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {

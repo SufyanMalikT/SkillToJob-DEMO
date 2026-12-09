@@ -4,48 +4,31 @@ interface BrandLogoProps {
 
 export function BrandLogo({ compact = false }: BrandLogoProps) {
   return (
-    <span className="inline-flex items-center gap-2.5">
-      <svg
-        width="30"
-        height="30"
-        viewBox="0 0 32 32"
-        fill="none"
+    <span className="inline-flex items-center gap-2.5 select-none">
+      <span
         aria-hidden="true"
-        className="shrink-0"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-accent-primary text-accent-contrast shadow-xs"
       >
-        <rect
-          x="1.5"
-          y="1.5"
-          width="29"
-          height="29"
-          rx="8"
-          fill="#0c172b"
-          stroke="url(#brand-ring)"
-          strokeWidth="1.5"
-        />
-        <circle cx="16" cy="16" r="7.5" stroke="#22d3ee" strokeWidth="1.5" strokeDasharray="3 2" />
-        <circle cx="16" cy="8.5" r="2" fill="#22d3ee" />
-        <circle cx="22.5" cy="19.5" r="2" fill="#14b8a6" />
-        <circle cx="9.5" cy="19.5" r="2" fill="#38bdf8" />
-        <path
-          d="M16 10.5L21 18.2M16 10.5L11 18.2M11.5 19.5H20.5"
-          stroke="#cbd5e1"
-          strokeWidth="1.2"
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
           strokeLinecap="round"
-        />
-        <defs>
-          <linearGradient id="brand-ring" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#22d3ee" />
-            <stop offset="1" stopColor="#14b8a6" />
-          </linearGradient>
-        </defs>
-      </svg>
-      <span className="flex flex-col leading-none">
-        <span className="text-sm font-bold tracking-tight text-ink-primary">
+          strokeLinejoin="round"
+        >
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      </span>
+      <span className="flex min-w-0 flex-col leading-tight">
+        <span className="truncate text-sm font-semibold tracking-tight text-ink-primary">
           Global Skill-To-Job OS
         </span>
         {!compact && (
-          <span className="mt-0.5 font-mono text-[10px] tracking-widest text-accent-bright uppercase">
+          <span className="truncate text-[11px] font-medium text-ink-secondary">
             Talent Passport
           </span>
         )}

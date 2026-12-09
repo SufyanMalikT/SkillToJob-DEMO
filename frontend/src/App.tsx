@@ -26,6 +26,8 @@ import { ShortlistedCandidatesPage } from './features/employers/pages/Shortliste
 import { AdminSubmissionDetailPage } from './features/submissions/pages/AdminSubmissionDetailPage';
 import { AdminSubmissionsPage } from './features/submissions/pages/AdminSubmissionsPage';
 import { AdminSkillsPage } from './features/skills/pages/AdminSkillsPage';
+import { ThemeProvider } from './features/theme/ThemeProvider';
+import { ToastProvider } from './components/ui/Toast';
 import { AppLayout } from './layouts/AppLayout';
 
 export function AppRoutes() {
@@ -89,11 +91,15 @@ export function AppRoutes() {
 
 function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

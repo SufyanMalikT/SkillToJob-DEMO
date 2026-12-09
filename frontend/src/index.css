@@ -1,48 +1,128 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Core Backgrounds & Surfaces */
-  --color-canvas: #060d1b;
-  --color-subtle: #091224;
-  --color-surface: #0c172b;
-  --color-elevated: #12213b;
-  --color-surface-hover: #172a4a;
+  /* Core Backgrounds & Surfaces — Light Theme Defaults */
+  --color-canvas: #f7f8f6;
+  --color-subtle: #eff2ef;
+  --color-surface: #ffffff;
+  --color-elevated: #f1f4f2;
+  --color-surface-hover: #e7ece9;
 
   /* Typography */
-  --color-ink-primary: #f8fafc;
-  --color-ink-secondary: #cbd5e1;
-  --color-ink-muted: #94a3b8;
+  --color-ink-primary: #172b3a;
+  --color-ink-secondary: #64748b;
+  --color-ink-muted: #5b6d7f;
 
   /* Brand & Accent Colors */
-  --color-accent-primary: #06b6d4;
-  --color-accent-bright: #22d3ee;
-  --color-accent-teal: #14b8a6;
+  --color-accent-primary: #0f766e;
+  --color-accent-hover: #0d635d;
+  --color-accent-bright: #0f766e;
+  --color-accent-teal: #0f766e;
+  --color-accent-contrast: #ffffff;
+  --color-accent-tint: rgba(15, 118, 110, 0.08);
 
   /* Semantic Status Colors */
-  --color-status-verified: #10b981;
-  --color-status-self-reported: #f59e0b;
-  --color-status-danger: #f43f5e;
+  --color-status-verified: #059669;
+  --color-status-verified-fg: #065f46;
+  --color-status-verified-bg: #ecfdf5;
+  --color-status-verified-border: #a7f3d0;
+
+  --color-status-self-reported: #d97706;
+  --color-status-self-reported-fg: #92400e;
+  --color-status-self-reported-bg: #fffbeb;
+  --color-status-self-reported-border: #fde68a;
+
+  --color-status-evidence: #0284c7;
+  --color-status-evidence-fg: #075985;
+  --color-status-evidence-bg: #f0f9ff;
+  --color-status-evidence-border: #bae6fd;
+
+  --color-status-danger: #e11d48;
+  --color-status-danger-fg: #9f1239;
+  --color-status-danger-bg: #fff1f2;
+  --color-status-danger-border: #fecdd3;
+
+  --color-status-planned-fg: #475569;
+  --color-status-planned-bg: #f1f5f9;
+  --color-status-planned-border: #cbd5e1;
 
   /* Borders */
-  --color-line-subtle: rgba(148, 163, 184, 0.16);
-  --color-line-strong: rgba(34, 211, 238, 0.35);
+  --color-line-subtle: #e4e8e5;
+  --color-line-strong: #c6d0ca;
 
   /* Radii & Shadows */
-  --radius-panel: 0.875rem;
-  --radius-control: 0.625rem;
-  --shadow-panel: 0 18px 45px -24px rgba(2, 6, 23, 0.85);
-  --shadow-glow: 0 0 40px -12px rgba(6, 182, 212, 0.32);
+  --radius-panel: 0.75rem;
+  --radius-control: 0.5rem;
+  --shadow-panel: 0 1px 2px 0 rgba(23, 43, 58, 0.05);
+  --shadow-elevated: 0 10px 25px -10px rgba(23, 43, 58, 0.14);
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   --duration-fast: 150ms;
-  --duration-base: 250ms;
-  --duration-slow: 500ms;
+  --duration-base: 220ms;
+  --duration-slow: 400ms;
   scroll-behavior: smooth;
+}
+
+html.dark {
+  color-scheme: dark;
+
+  /* Core Backgrounds & Surfaces — Dark Theme */
+  --color-canvas: #101a1d;
+  --color-subtle: #142124;
+  --color-surface: #19272a;
+  --color-elevated: #203135;
+  --color-surface-hover: #273b40;
+
+  /* Typography */
+  --color-ink-primary: #e8f0ed;
+  --color-ink-secondary: #a0b2ae;
+  --color-ink-muted: #849994;
+
+  /* Brand & Accent Colors */
+  --color-accent-primary: #5dd6c0;
+  --color-accent-hover: #76dfcc;
+  --color-accent-bright: #5dd6c0;
+  --color-accent-teal: #5dd6c0;
+  --color-accent-contrast: #0d191c;
+  --color-accent-tint: rgba(93, 214, 192, 0.12);
+
+  /* Semantic Status Colors — Dark Mode Accessible */
+  --color-status-verified: #34d399;
+  --color-status-verified-fg: #6ee7b7;
+  --color-status-verified-bg: rgba(16, 185, 129, 0.13);
+  --color-status-verified-border: rgba(52, 211, 153, 0.32);
+
+  --color-status-self-reported: #fbbf24;
+  --color-status-self-reported-fg: #fcd34d;
+  --color-status-self-reported-bg: rgba(245, 158, 11, 0.13);
+  --color-status-self-reported-border: rgba(251, 191, 36, 0.32);
+
+  --color-status-evidence: #38bdf8;
+  --color-status-evidence-fg: #7dd3fc;
+  --color-status-evidence-bg: rgba(56, 189, 248, 0.13);
+  --color-status-evidence-border: rgba(56, 189, 248, 0.32);
+
+  --color-status-danger: #fb7185;
+  --color-status-danger-fg: #fda4af;
+  --color-status-danger-bg: rgba(244, 63, 94, 0.14);
+  --color-status-danger-border: rgba(251, 113, 133, 0.34);
+
+  --color-status-planned-fg: #9fb0ad;
+  --color-status-planned-bg: rgba(160, 178, 174, 0.1);
+  --color-status-planned-border: rgba(160, 178, 174, 0.24);
+
+  /* Borders & Shadows */
+  --color-line-subtle: #2b3b3d;
+  --color-line-strong: #3d5255;
+  --shadow-panel: 0 1px 3px 0 rgba(0, 0, 0, 0.3);
+  --shadow-elevated: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -61,7 +141,7 @@ body {
 
 /* Consistent high-contrast focus ring across interactive controls */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-accent-bright);
+  outline: 2px solid var(--color-accent-primary);
   outline-offset: 2px;
 }
 
@@ -70,25 +150,14 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Reusable subtle entrance & float animations gated behind motion preference */
 @keyframes fade-up {
   from {
     opacity: 0;
-    translate: 0 14px;
+    translate: 0 10px;
   }
   to {
     opacity: 1;
     translate: 0 0;
-  }
-}
-
-@keyframes gentle-pulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 0.9;
   }
 }
 
@@ -100,16 +169,12 @@ dialog::backdrop {
   .animate-fade-up {
     animation: fade-up var(--duration-slow) cubic-bezier(0.16, 1, 0.3, 1) both;
   }
-
-  .animate-gentle-pulse {
-    animation: gentle-pulse 4s ease-in-out infinite;
-  }
 }
 
-/* Subtle technical grid background texture */
+/* Subtle architectural grid texture */
 .bg-network-grid {
   background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+    linear-gradient(to right, color-mix(in srgb, var(--color-line-subtle) 65%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-line-subtle) 65%, transparent) 1px, transparent 1px);
   background-size: 48px 48px;
 }

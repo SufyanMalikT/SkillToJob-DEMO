@@ -4,6 +4,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
+import { ErrorAlert, SuccessBanner } from '../../../components/ui/StateFeedback';
 import { inputClassName, labelClassName } from '../../../components/ui/formStyles';
 import { AuthApiError } from '../../auth/authApi';
 import {
@@ -16,6 +17,7 @@ import {
 } from '../assessmentsApi';
 import { DifficultyBadge, TaskTypeBadge } from '../components/AssessmentBadges';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { SubmissionSummaryCard } from '../components/SubmissionSummaryCard';
 import type {
   AssessmentAttempt,
   AssessmentSubmission,
@@ -28,6 +30,8 @@ interface LocalTaskDraft {
   response_text: string;
   selected_option_id: string;
 }
+
+const LOW_TIME_THRESHOLD_SECONDS = 300;
 
 function formatRemainingSeconds(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -221,6 +225,7 @@ export function AssessmentAttemptPage() {
     !isSubmitted &&
     (attempt?.status === 'EXPIRED' || (attempt !== null && remainingSeconds <= 0));
   const isReadOnly = isExpired || isSubmitted;
+  const isLowTime = !isReadOnly && remainingSeconds > 0 && remainingSeconds <= LOW_TIME_THRESHOLD_SECONDS;
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'IN_PROGRESS') {
@@ -402,12 +407,13 @@ export function AssessmentAttemptPage() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <Skeleton className="h-8 w-72" />
-        <Card className="space-y-4 p-6">
-          <Skeleton className="h-6 w-1/2" />
-          <Skeleton className="h-32 w-full" />
-        </Card>
+      <div className="space-y-6" role="status" aria-label="Loading assessment workspace">
+        <span className="sr-only">Loading assessment workspace...</span>
+        <Skeleton className="h-20 w-full" />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <Skeleton className="h-64 lg:col-span-4" />
+          <Skeleton className="h-80 lg:col-span-8" />
+        </div>
       </div>
     );
   }
@@ -417,15 +423,11 @@ export function AssessmentAttemptPage() {
       <div className="space-y-4">
         <Link
           to={assessmentId ? `/assessments/${assessmentId}` : '/assessments'}
-          className="inline-flex items-center text-sm font-medium text-accent-bright hover:underline"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary"
         >
           &larr; Back to Assessment
         </Link>
-        <Card className="border-status-danger/40 bg-status-danger/10 p-6" role="alert">
-          <p className="text-sm font-medium text-rose-200">
-            {error ?? 'Unable to open attempt workspace.'}
-          </p>
-        </Card>
+        <ErrorAlert message={error ?? 'Unable to open attempt workspace.'} />
       </div>
     );
   }
@@ -459,18 +461,22 @@ export function AssessmentAttemptPage() {
       </Badge>
     )
   ) : isExpired ? (
-    <Badge variant="self-reported">Expired</Badge>
+    <Badge variant="danger">Expired</Badge>
   ) : (
     <Badge variant="evidence">In Progress</Badge>
   );
+
+  const savedTasksCount = tasks.filter((task) => Boolean(savedByTaskId[task.id])).length;
+  const activeTaskIsDirty = activeTask ? !isReadOnly && dirtyTaskIds.has(activeTask.id) : false;
+  const activeTaskIsSaved = activeTask ? Boolean(savedByTaskId[activeTask.id]) : false;
 
   return (
     <div className="space-y-6">
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
+              <p className="font-mono text-xs font-semibold tracking-wider text-accent-primary uppercase">
                 Attempt #{attempt.attempt_number}
               </p>
               <DifficultyBadge difficulty={resolvedDifficulty} />
@@ -481,14 +487,16 @@ export function AssessmentAttemptPage() {
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <div
               className={`rounded-[var(--radius-control)] border px-3.5 py-2 text-right ${
                 isSubmitted
-                  ? 'border-accent-bright/40 bg-accent-primary/10'
+                  ? 'border-accent-primary/30 bg-accent-tint'
                   : isExpired
-                    ? 'border-status-danger/40 bg-status-danger/10'
-                    : 'border-line-subtle bg-canvas/80'
+                    ? 'border-status-danger-border bg-status-danger-bg'
+                    : isLowTime
+                      ? 'border-status-self-reported-border bg-status-self-reported-bg'
+                      : 'border-line-strong bg-subtle'
               }`}
             >
               <span className="block font-mono text-[10px] tracking-wider text-ink-muted uppercase">
@@ -496,7 +504,13 @@ export function AssessmentAttemptPage() {
               </span>
               <span
                 data-testid="attempt-timer"
-                className="font-mono text-base font-bold text-ink-primary"
+                className={`font-mono text-base font-bold tabular-nums sm:text-lg ${
+                  isExpired
+                    ? 'text-status-danger-fg'
+                    : isLowTime
+                      ? 'text-status-self-reported-fg'
+                      : 'text-ink-primary'
+                }`}
               >
                 {isSubmitted
                   ? 'Submitted'
@@ -526,464 +540,305 @@ export function AssessmentAttemptPage() {
           </div>
         </div>
 
-        <p className="mt-4 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/60 px-3.5 py-2.5 text-xs text-ink-secondary">
-          {isSubmitted ? (
-            <>
-              This assessment attempt has been submitted. Your saved responses are locked in
-              read-only mode for verification integrity.
-            </>
-          ) : (
-            <>
-              Save each task response as you work. When you are finished, use{' '}
-              <span className="font-semibold text-ink-primary">Submit Assessment</span> to lock
-              your saved responses and generate your submission summary.
-            </>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle px-3.5 py-2.5 text-xs text-ink-secondary">
+          <p className="leading-relaxed">
+            {isSubmitted ? (
+              <>
+                This assessment attempt has been submitted. Your saved responses are locked in
+                read-only mode for verification integrity.
+              </>
+            ) : (
+              <>
+                Save each task response as you work. When you are finished, use{' '}
+                <span className="font-semibold text-ink-primary">Submit Assessment</span> to lock
+                your saved responses and generate your submission summary.
+              </>
+            )}
+          </p>
+
+          {tasks.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2.5 font-mono text-[11px] tabular-nums">
+              <span className="text-ink-primary">
+                {savedTasksCount}/{tasks.length} saved
+              </span>
+              {!isReadOnly && hasUnsavedChanges && (
+                <span className="rounded border border-status-self-reported-border bg-status-self-reported-bg px-1.5 py-0.5 font-medium text-status-self-reported-fg">
+                  {dirtyTaskIds.size} unsaved
+                </span>
+              )}
+            </div>
           )}
-        </p>
+        </div>
       </Card>
 
-      {submitError && (
-        <Card className="border-status-danger/40 bg-status-danger/10 p-4" role="alert">
-          <p className="text-sm font-medium text-rose-200">{submitError}</p>
-        </Card>
-      )}
+      {submitError && <ErrorAlert message={submitError} />}
 
       {isExpired && (
-        <Card
-          className="border-status-self-reported/40 bg-status-self-reported/10 p-4"
+        <div
           role="alert"
+          className="rounded-[var(--radius-panel)] border border-status-self-reported-border bg-status-self-reported-bg px-4 py-3 text-sm font-medium text-status-self-reported-fg"
         >
-          <p className="text-sm font-medium text-amber-200">
-            This attempt timer has expired. Saved responses remain visible in read-only mode.
-          </p>
-        </Card>
+          This attempt timer has expired. Saved responses remain visible in read-only mode.
+        </div>
       )}
 
       {submission && (
-        <Card
-          className="border-accent-bright/40 bg-surface p-6"
-          role="region"
-          aria-label="Submission confirmation and scoring summary"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="font-mono text-xs tracking-widest text-accent-bright uppercase">
-                {justSubmitted ? 'Submission Confirmed' : 'Submitted Attempt Summary'}
-              </p>
-              <h2 className="mt-1 text-xl font-bold text-ink-primary">
-                {justSubmitted
-                  ? 'Assessment submitted successfully'
-                  : 'Assessment submission recorded'}
-              </h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                Submitted on {formatSubmissionTimestamp(submission.submitted_at)}
-              </p>
-            </div>
-
-            {resolvedDisclosureStatus === 'PENDING_EVALUATION' ? (
-              <Badge variant="accent">Pending Manual Evaluation</Badge>
-            ) : !resultsDisclosed ? (
-              <Badge variant="neutral">Results Withheld (Retakes Open)</Badge>
-            ) : submission.passed === true ? (
-              <Badge variant="verified">Passed ({submission.passing_score}% required)</Badge>
-            ) : submission.passed === false ? (
-              <Badge variant="self-reported">
-                Below Passing Score ({submission.passing_score}% required)
-              </Badge>
-            ) : (
-              <Badge variant="neutral">Auto-Graded</Badge>
-            )}
-          </div>
-
-          {justSubmitted && (
-            <p role="status" className="sr-only">
-              Assessment submitted successfully.
-            </p>
-          )}
-
-          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
-              <p className="font-mono text-[11px] text-ink-muted uppercase">Objective Score</p>
-              <p
-                data-testid="submission-objective-score"
-                className="mt-1 text-lg font-bold text-ink-primary"
-              >
-                {!resultsDisclosed
-                  ? resolvedDisclosureStatus === 'PENDING_EVALUATION' &&
-                    submission.retake_window_closed
-                    ? 'Pending final evaluation'
-                    : 'Withheld until retake window closes'
-                  : submission.objective_max_points > 0 && submission.objective_score !== null
-                    ? `${submission.objective_score} / ${submission.objective_max_points} pts (${submission.objective_percentage ?? 0}%)`
-                    : 'No auto-scored tasks'}
-              </p>
-            </div>
-
-            <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
-              <p className="font-mono text-[11px] text-ink-muted uppercase">
-                {resultsDisclosed && submission.final_score !== null
-                  ? 'Final Score'
-                  : 'Responses Captured'}
-              </p>
-              <p className="mt-1 text-lg font-bold text-ink-primary">
-                {resultsDisclosed && submission.final_score !== null
-                  ? `${submission.final_score} / ${submission.total_max_points} pts (${submission.final_percentage ?? 0}%)`
-                  : `${submission.answered_tasks} / ${submission.total_tasks} tasks answered`}
-              </p>
-            </div>
-
-            <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/70 p-4">
-              <p className="font-mono text-[11px] text-ink-muted uppercase">Manual Evaluation</p>
-              <p className="mt-1 text-lg font-bold text-ink-primary">
-                {resolvedDisclosureStatus === 'PENDING_EVALUATION'
-                  ? `${submission.pending_manual_tasks} task${submission.pending_manual_tasks === 1 ? '' : 's'} pending (${submission.manual_max_points} pts)`
-                  : !resultsDisclosed
-                    ? `${submission.attempts_remaining ?? 0} retake${(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining`
-                    : submission.status === 'EVALUATED'
-                      ? `Completed (${submission.manual_score ?? 0} / ${submission.manual_max_points} pts)`
-                      : 'Not required'}
-              </p>
-            </div>
-          </div>
-
-          {resolvedDisclosureStatus === 'PENDING_EVALUATION' && (
-            <div
-              data-testid="submission-disclosure-notice"
-              className="mt-4 rounded-[var(--radius-control)] border border-accent-bright/30 bg-accent-primary/10 px-4 py-3 text-sm text-ink-secondary"
-            >
-              {submission.retake_window_closed
-                ? submission.assessment_status === 'ARCHIVED'
-                  ? 'This assessment is archived and closed. Short-answer and practical tasks are awaiting manual evaluation; your final results will be available as soon as grading completes.'
-                  : 'All permitted attempts have been used. Short-answer and practical tasks are awaiting manual evaluation before your final pass/fail results are released.'
-                : `Submitted and awaiting manual evaluation. Final scores and outcomes also remain withheld until your retake window closes (${submission.attempts_remaining ?? 0} retake${(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining).`}
-            </div>
-          )}
-
-          {resolvedDisclosureStatus === 'WITHHELD_RETAKES_OPEN' && (
-            <div
-              data-testid="submission-disclosure-notice"
-              className="mt-4 rounded-[var(--radius-control)] border border-line-strong bg-canvas/70 px-4 py-3 text-sm text-ink-secondary"
-            >
-              {submission.status === 'EVALUATED'
-                ? 'Evaluation is complete, but retakes remain.'
-                : 'Submission recorded, and retakes remain.'}{' '}
-              Your scores, pass/fail result, and reviewer feedback remain withheld until all
-              attempts are exhausted or the assessment is closed (
-              {submission.attempts_remaining ?? 0} retake
-              {(submission.attempts_remaining ?? 0) === 1 ? '' : 's'} remaining).
-            </div>
-          )}
-
-          {resultsDisclosed && (
-            <div
-              data-testid="submission-disclosure-notice"
-              className="mt-4 rounded-[var(--radius-control)] border border-status-verified/30 bg-status-verified/10 px-4 py-3 text-sm text-ink-secondary"
-            >
-              {submission.assessment_status === 'ARCHIVED'
-                ? 'This assessment is archived and closed. Final results and any verified skill evidence are now available.'
-                : 'All permitted attempts are exhausted. Final results and any verified skill evidence are now available.'}
-            </div>
-          )}
-
-          {resultsDisclosed && submission.status === 'EVALUATED' && submission.overall_feedback && (
-            <div className="mt-4 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/60 px-4 py-3 text-sm text-ink-secondary">
-              <p className="font-mono text-[11px] text-ink-muted uppercase">Reviewer Feedback</p>
-              <p className="mt-1 whitespace-pre-line text-ink-primary">
-                {submission.overall_feedback}
-              </p>
-            </div>
-          )}
-
-          {submission.responses_snapshot.length > 0 && (
-            <div className="mt-5 space-y-2">
-              <p className="font-mono text-[11px] tracking-wider text-ink-muted uppercase">
-                Submitted Task Snapshot
-              </p>
-              <ul className="space-y-2">
-                {submission.responses_snapshot.map((item) => (
-                  <li
-                    key={item.task_id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 px-3.5 py-2.5 text-sm"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-accent-bright">
-                        Task {item.order}
-                      </span>
-                      <span className="font-medium text-ink-primary">{item.task_title}</span>
-                      <TaskTypeBadge taskType={item.task_type} />
-                      {!item.is_answered && <Badge variant="neutral">Unanswered</Badge>}
-                    </div>
-                    <span className="font-mono text-xs text-ink-secondary">
-                      {item.evaluation_status === 'AUTO_SCORED'
-                        ? `Auto-scored (${item.max_points} pts max)`
-                        : `Pending manual evaluation (${item.max_points} pts)`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line-subtle pt-4">
-            <Link
-              to="/candidate/passport"
-              className="inline-flex items-center rounded-[var(--radius-control)] bg-accent-primary px-4 py-2 text-sm font-semibold text-white hover:bg-accent-bright"
-            >
-              View Skill Passport
-            </Link>
-            <Link
-              to="/assessments"
-              className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
-            >
-              Back to Assessments
-            </Link>
-            {assessment && (
-              <Link
-                to={`/assessments/${assessment.id}`}
-                className="inline-flex items-center rounded-[var(--radius-control)] border border-line-subtle px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
-              >
-                View Assessment Overview
-              </Link>
-            )}
-          </div>
-        </Card>
+        <SubmissionSummaryCard
+          submission={submission}
+          assessment={assessment}
+          justSubmitted={justSubmitted}
+          resolvedDisclosureStatus={resolvedDisclosureStatus}
+          resultsDisclosed={resultsDisclosed}
+          formattedSubmittedAt={formatSubmissionTimestamp(submission.submitted_at)}
+        />
       )}
 
       {tasks.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <aside className="lg:col-span-4">
-          <Card className="p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-mono text-xs tracking-wider text-ink-muted uppercase">
-                Assessment Tasks
-              </h2>
-              <span className="font-mono text-xs text-ink-secondary">
-                {Object.keys(savedByTaskId).length}/{tasks.length} saved
-              </span>
-            </div>
-
-            <nav aria-label="Assessment task navigation" className="mt-3 space-y-2">
-              {tasks.map((task, idx) => {
-                const isSelected = idx === activeTaskIndex;
-                const isDirty = !isReadOnly && dirtyTaskIds.has(task.id);
-                const isSaved = Boolean(savedByTaskId[task.id]);
-
-                return (
-                  <button
-                    key={task.id}
-                    type="button"
-                    aria-current={isSelected ? 'step' : undefined}
-                    onClick={() => {
-                      setActiveTaskIndex(idx);
-                      setSaveMessage(null);
-                      setSaveError(null);
-                    }}
-                    className={`w-full rounded-[var(--radius-control)] border p-3 text-left transition-colors ${
-                      isSelected
-                        ? 'border-accent-bright bg-elevated text-ink-primary'
-                        : 'border-line-subtle bg-canvas/40 text-ink-secondary hover:bg-elevated/60 hover:text-ink-primary'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-accent-bright">
-                        Task {task.order}
-                      </span>
-                      <span className="font-mono text-[11px] text-ink-muted">
-                        {isSubmitted
-                          ? isSaved
-                            ? 'Submitted'
-                            : 'Not answered'
-                          : isDirty
-                            ? 'Unsaved'
-                            : isSaved
-                              ? 'Saved'
-                              : `${task.points} pts`}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm font-medium text-ink-primary">{task.title}</p>
-                  </button>
-                );
-              })}
-            </nav>
-          </Card>
-        </aside>
-
-        <section className="lg:col-span-8">
-          {activeTask ? (
-            <Card className="p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-semibold text-accent-bright">
-                    Task {activeTaskIndex + 1} of {tasks.length}
-                  </span>
-                  <TaskTypeBadge taskType={activeTask.task_type} />
-                </div>
-                <Badge variant="neutral">{activeTask.points} pts</Badge>
+          <aside className="lg:sticky lg:top-6 lg:col-span-4 lg:self-start">
+            <Card className="p-4">
+              <div className="flex items-center justify-between gap-2 border-b border-line-subtle pb-3">
+                <h2 className="font-mono text-xs font-semibold tracking-wider text-ink-muted uppercase">
+                  Assessment Tasks
+                </h2>
+                <span className="font-mono text-xs text-ink-secondary tabular-nums">
+                  {savedTasksCount}/{tasks.length} saved
+                </span>
               </div>
 
-              <h2 className="mt-3 text-xl font-semibold text-ink-primary">{activeTask.title}</h2>
-              <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-secondary">
-                {activeTask.prompt}
-              </p>
+              <nav aria-label="Assessment task navigation" className="mt-3 space-y-2">
+                {tasks.map((task, idx) => {
+                  const isSelected = idx === activeTaskIndex;
+                  const isDirty = !isReadOnly && dirtyTaskIds.has(task.id);
+                  const isSaved = Boolean(savedByTaskId[task.id]);
 
-              {activeTask.criteria.length > 0 && (
-                <div className="mt-5 rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-4">
-                  <p className="font-mono text-[11px] text-ink-muted uppercase">
-                    Evaluation Criteria
-                  </p>
-                  <ul className="mt-2 space-y-1.5">
-                    {activeTask.criteria.map((criterion) => (
-                      <li
-                        key={criterion.id}
-                        className="flex items-start justify-between gap-3 text-xs text-ink-secondary"
-                      >
-                        <span>
-                          <span className="font-medium text-ink-primary">{criterion.title}</span>
-                          {criterion.description ? ` — ${criterion.description}` : ''}
+                  return (
+                    <button
+                      key={task.id}
+                      type="button"
+                      aria-current={isSelected ? 'step' : undefined}
+                      onClick={() => {
+                        setActiveTaskIndex(idx);
+                        setSaveMessage(null);
+                        setSaveError(null);
+                      }}
+                      className={`w-full rounded-[var(--radius-control)] border p-3 text-left transition-colors ${
+                        isSelected
+                          ? 'border-accent-primary bg-accent-tint text-ink-primary'
+                          : 'border-line-subtle bg-subtle/60 text-ink-secondary hover:border-line-strong hover:bg-elevated hover:text-ink-primary'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-accent-primary">
+                          Task {task.order}
                         </span>
-                        <span className="shrink-0 font-mono text-ink-muted">
-                          {criterion.max_points} pts
+                        <span
+                          className={`font-mono text-[11px] tabular-nums ${
+                            isSubmitted
+                              ? isSaved
+                                ? 'text-accent-primary'
+                                : 'text-ink-muted'
+                              : isDirty
+                                ? 'font-semibold text-status-self-reported-fg'
+                                : isSaved
+                                  ? 'font-medium text-status-verified-fg'
+                                  : 'text-ink-muted'
+                          }`}
+                        >
+                          {isSubmitted
+                            ? isSaved
+                              ? 'Submitted'
+                              : 'Not answered'
+                            : isDirty
+                              ? 'Unsaved'
+                              : isSaved
+                                ? 'Saved'
+                                : `${task.points} pts`}
                         </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+                      </div>
+                      <p className="mt-1 text-sm font-medium text-ink-primary">{task.title}</p>
+                    </button>
+                  );
+                })}
+              </nav>
+            </Card>
+          </aside>
 
-              <div className="mt-6">
-                {activeTask.task_type === 'MULTIPLE_CHOICE' ? (
-                  <fieldset disabled={isReadOnly} className="space-y-2.5">
-                    <legend className={labelClassName}>Select one option</legend>
-                    <div className="mt-2 space-y-2.5">
-                      {activeTask.options.map((option) => {
-                        const checked = activeDraft.selected_option_id === option.id;
-                        return (
-                          <label
-                            key={option.id}
-                            className={`flex items-start gap-3 rounded-[var(--radius-control)] border p-3.5 text-sm transition-colors ${
-                              isReadOnly ? 'cursor-not-allowed opacity-85' : 'cursor-pointer'
-                            } ${
-                              checked
-                                ? 'border-accent-bright bg-accent-primary/10 text-ink-primary'
-                                : 'border-line-subtle bg-canvas/60 text-ink-secondary hover:border-line-strong'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`task-${activeTask.id}`}
-                              value={option.id}
-                              checked={checked}
-                              disabled={isReadOnly}
-                              onChange={() =>
-                                updateDraft(activeTask.id, { selected_option_id: option.id })
-                              }
-                              className="mt-0.5 accent-cyan-400"
-                            />
-                            <span>{option.text}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-                ) : activeTask.task_type === 'SHORT_ANSWER' ? (
-                  <div>
-                    <label htmlFor={`response-${activeTask.id}`} className={labelClassName}>
-                      Short Answer Response
-                    </label>
-                    <input
-                      id={`response-${activeTask.id}`}
-                      type="text"
-                      disabled={isReadOnly}
-                      value={activeDraft.response_text}
-                      onChange={(event) =>
-                        updateDraft(activeTask.id, { response_text: event.target.value })
-                      }
-                      placeholder="Enter your concise answer..."
-                      className={`mt-1.5 ${inputClassName}`}
-                    />
+          <section className="lg:col-span-8">
+            {activeTask ? (
+              <Card className="p-5 sm:p-7">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-semibold text-accent-primary tabular-nums">
+                      Task {activeTaskIndex + 1} of {tasks.length}
+                    </span>
+                    <TaskTypeBadge taskType={activeTask.task_type} />
                   </div>
-                ) : (
-                  <div>
-                    <label htmlFor={`response-${activeTask.id}`} className={labelClassName}>
-                      Practical Response
-                    </label>
-                    <textarea
-                      id={`response-${activeTask.id}`}
-                      rows={8}
-                      disabled={isReadOnly}
-                      value={activeDraft.response_text}
-                      onChange={(event) =>
-                        updateDraft(activeTask.id, { response_text: event.target.value })
-                      }
-                      placeholder="Write your practical solution, reasoning, or implementation notes..."
-                      className={`mt-1.5 ${inputClassName}`}
-                    />
+                  <div className="flex items-center gap-2">
+                    {!isReadOnly && activeTaskIsDirty && (
+                      <Badge variant="self-reported">Unsaved edits</Badge>
+                    )}
+                    {!isReadOnly && !activeTaskIsDirty && activeTaskIsSaved && (
+                      <Badge variant="verified">Saved</Badge>
+                    )}
+                    <Badge variant="neutral">{activeTask.points} pts</Badge>
+                  </div>
+                </div>
+
+                <h2 className="mt-4 text-xl font-semibold tracking-tight text-ink-primary">
+                  {activeTask.title}
+                </h2>
+                <p className="mt-2.5 max-w-prose whitespace-pre-line text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+                  {activeTask.prompt}
+                </p>
+
+                {activeTask.criteria.length > 0 && (
+                  <div className="mt-5 rounded-[var(--radius-control)] border border-line-subtle bg-subtle p-4">
+                    <p className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                      Evaluation Criteria
+                    </p>
+                    <ul className="mt-2.5 divide-y divide-line-subtle">
+                      {activeTask.criteria.map((criterion) => (
+                        <li
+                          key={criterion.id}
+                          className="flex items-start justify-between gap-3 py-2 text-xs leading-relaxed text-ink-secondary first:pt-0 last:pb-0"
+                        >
+                          <span>
+                            <span className="font-semibold text-ink-primary">{criterion.title}</span>
+                            {criterion.description ? ` — ${criterion.description}` : ''}
+                          </span>
+                          <span className="shrink-0 font-mono text-ink-muted tabular-nums">
+                            {criterion.max_points} pts
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
-              </div>
 
-              {saveError && (
-                <div
-                  role="alert"
-                  className="mt-4 rounded-[var(--radius-control)] border border-status-danger/40 bg-status-danger/10 px-4 py-2.5 text-sm text-rose-200"
-                >
-                  {saveError}
+                <div className="mt-6">
+                  {activeTask.task_type === 'MULTIPLE_CHOICE' ? (
+                    <fieldset disabled={isReadOnly} className="space-y-2.5">
+                      <legend className={labelClassName}>Select one option</legend>
+                      <div className="mt-2 space-y-2.5">
+                        {activeTask.options.map((option) => {
+                          const checked = activeDraft.selected_option_id === option.id;
+                          return (
+                            <label
+                              key={option.id}
+                              className={`flex items-start gap-3 rounded-[var(--radius-control)] border p-3.5 text-sm transition-colors ${
+                                isReadOnly ? 'cursor-not-allowed opacity-85' : 'cursor-pointer'
+                              } ${
+                                checked
+                                  ? 'border-accent-primary bg-accent-tint text-ink-primary ring-1 ring-accent-primary/25'
+                                  : 'border-line-subtle bg-surface text-ink-secondary hover:border-line-strong hover:bg-subtle hover:text-ink-primary'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`task-${activeTask.id}`}
+                                value={option.id}
+                                checked={checked}
+                                disabled={isReadOnly}
+                                onChange={() =>
+                                  updateDraft(activeTask.id, { selected_option_id: option.id })
+                                }
+                                className="mt-0.5 h-4 w-4 shrink-0 accent-accent-primary"
+                              />
+                              <span className="leading-relaxed">{option.text}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+                  ) : activeTask.task_type === 'SHORT_ANSWER' ? (
+                    <div>
+                      <label htmlFor={`response-${activeTask.id}`} className={labelClassName}>
+                        Short Answer Response
+                      </label>
+                      <input
+                        id={`response-${activeTask.id}`}
+                        type="text"
+                        disabled={isReadOnly}
+                        value={activeDraft.response_text}
+                        onChange={(event) =>
+                          updateDraft(activeTask.id, { response_text: event.target.value })
+                        }
+                        placeholder="Enter your concise answer..."
+                        className={`mt-1.5 ${inputClassName}`}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label htmlFor={`response-${activeTask.id}`} className={labelClassName}>
+                        Practical Response
+                      </label>
+                      <textarea
+                        id={`response-${activeTask.id}`}
+                        rows={10}
+                        disabled={isReadOnly}
+                        value={activeDraft.response_text}
+                        onChange={(event) =>
+                          updateDraft(activeTask.id, { response_text: event.target.value })
+                        }
+                        placeholder="Write your practical solution, reasoning, or implementation notes..."
+                        className={`mt-1.5 min-h-[14rem] leading-relaxed ${inputClassName}`}
+                      />
+                      <p className="mt-1.5 text-right font-mono text-[11px] text-ink-muted tabular-nums">
+                        {activeDraft.response_text.length} characters
+                      </p>
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {saveMessage && (
-                <div
-                  role="status"
-                  className="mt-4 rounded-[var(--radius-control)] border border-status-verified/40 bg-status-verified/10 px-4 py-2.5 text-sm text-emerald-200"
-                >
-                  {saveMessage}
-                </div>
-              )}
+                {saveError && <ErrorAlert message={saveError} className="mt-4" />}
 
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-5">
-                <div className="flex items-center gap-2">
+                {saveMessage && <SuccessBanner message={saveMessage} className="mt-4" />}
+
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-5">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={activeTaskIndex === 0}
+                      onClick={() => {
+                        setActiveTaskIndex((idx) => Math.max(0, idx - 1));
+                        setSaveMessage(null);
+                        setSaveError(null);
+                      }}
+                    >
+                      Previous Task
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={activeTaskIndex >= tasks.length - 1}
+                      onClick={() => {
+                        setActiveTaskIndex((idx) => Math.min(tasks.length - 1, idx + 1));
+                        setSaveMessage(null);
+                        setSaveError(null);
+                      }}
+                    >
+                      Next Task
+                    </Button>
+                  </div>
+
                   <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={activeTaskIndex === 0}
-                    onClick={() => {
-                      setActiveTaskIndex((idx) => Math.max(0, idx - 1));
-                      setSaveMessage(null);
-                      setSaveError(null);
-                    }}
+                    variant="primary"
+                    disabled={isReadOnly || saving || submitting}
+                    onClick={() => void handleSaveTask(activeTask)}
                   >
-                    Previous Task
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={activeTaskIndex >= tasks.length - 1}
-                    onClick={() => {
-                      setActiveTaskIndex((idx) => Math.min(tasks.length - 1, idx + 1));
-                      setSaveMessage(null);
-                      setSaveError(null);
-                    }}
-                  >
-                    Next Task
+                    {saving ? 'Saving Progress...' : 'Save Progress'}
                   </Button>
                 </div>
-
-                <Button
-                  variant="primary"
-                  disabled={isReadOnly || saving || submitting}
-                  onClick={() => void handleSaveTask(activeTask)}
-                >
-                  {saving ? 'Saving Progress...' : 'Save Progress'}
-                </Button>
-              </div>
-            </Card>
-          ) : (
-            <Card className="p-6">
-              <p className="text-sm text-ink-secondary">This assessment has no tasks configured.</p>
-            </Card>
-          )}
-        </section>
-      </div>
+              </Card>
+            ) : (
+              <Card className="p-6">
+                <p className="text-sm text-ink-secondary">This assessment has no tasks configured.</p>
+              </Card>
+            )}
+          </section>
+        </div>
       ) : isSubmitted && submission ? (
         <Card className="p-6">
           <h2 className="text-base font-semibold text-ink-primary">
@@ -994,11 +849,11 @@ export function AssessmentAttemptPage() {
               {submission.responses_snapshot.map((item) => (
                 <li
                   key={item.task_id}
-                  className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-4"
+                  className="rounded-[var(--radius-control)] border border-line-subtle bg-subtle p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-accent-bright">
+                      <span className="font-mono text-xs font-semibold text-accent-primary">
                         Task {item.order}
                       </span>
                       <span className="text-sm font-semibold text-ink-primary">
@@ -1008,7 +863,7 @@ export function AssessmentAttemptPage() {
                     </div>
                     <Badge variant="neutral">{item.max_points} pts</Badge>
                   </div>
-                  <p className="mt-2 whitespace-pre-line text-sm text-ink-secondary">
+                  <p className="mt-2.5 max-w-prose whitespace-pre-line text-sm leading-relaxed text-ink-primary">
                     {item.task_type === 'MULTIPLE_CHOICE'
                       ? item.selected_option_text ?? 'No option selected.'
                       : item.response_text || 'No response submitted.'}
@@ -1025,7 +880,7 @@ export function AssessmentAttemptPage() {
       ) : isExpired ? (
         <Card className="p-6">
           <h2 className="text-base font-semibold text-ink-primary">Attempt Closed (Read-Only)</h2>
-          <p className="mt-2 text-sm text-ink-secondary">
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
             Protected task prompts and options are no longer accessible because this attempt has
             expired or the assessment has been archived. {attempt.responses.length} saved response
             {attempt.responses.length === 1 ? ' was' : 's were'} recorded before closure.

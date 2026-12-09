@@ -26,17 +26,19 @@ export function SectionHeader({
       }`}
     >
       <div className={alignment}>
-        <p className="font-mono text-xs font-medium tracking-widest text-accent-bright uppercase">
+        <p className="text-xs font-semibold tracking-wide text-accent-primary uppercase">
           {eyebrow}
         </p>
         <h2
           id={titleId}
-          className="mt-2.5 text-2xl font-bold tracking-tight text-ink-primary sm:text-3xl lg:text-4xl"
+          className="mt-2 text-2xl font-semibold tracking-tight text-ink-primary sm:text-3xl"
         >
           {title}
         </h2>
         {description && (
-          <p className="mt-3 text-base leading-relaxed text-ink-secondary">{description}</p>
+          <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary sm:text-base">
+            {description}
+          </p>
         )}
       </div>
       {action && <div className="shrink-0">{action}</div>}

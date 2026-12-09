@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '../../../components/ui/Button';
-import { inputClassName, labelClassName } from '../../../components/ui/formStyles';
+import { FormField } from '../../../components/ui/FormField';
+import { ErrorAlert } from '../../../components/ui/StateFeedback';
+import {
+  fieldErrorClassName,
+  fieldHintClassName,
+  inputClassName,
+  labelClassName,
+} from '../../../components/ui/formStyles';
 import { AuthApiError } from '../authApi';
 import type { PublicRegistrationRole, RegisterPayload } from '../types';
 import {
@@ -12,6 +19,62 @@ import {
 interface RegisterFormProps {
   onSubmit: (payload: RegisterPayload) => Promise<void>;
 }
+
+function PasswordVisibilityIcon({ visible }: { visible: boolean }) {
+  if (visible) {
+    return (
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+        <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+        <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+        <line x1="2" x2="22" y1="2" y2="22" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+const ROLE_OPTIONS: Array<{
+  value: PublicRegistrationRole;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'CANDIDATE',
+    label: 'Candidate',
+    description: 'Build a verified Skill Passport',
+  },
+  {
+    value: 'EMPLOYER',
+    label: 'Employer',
+    description: 'Search & shortlist verified talent',
+  },
+];
 
 export function RegisterForm({ onSubmit }: RegisterFormProps) {
   const [values, setValues] = useState<RegisterFormValues>({
@@ -85,51 +148,49 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {serverError && (
-        <div
-          role="alert"
-          className="rounded-lg border border-status-danger/35 bg-status-danger/10 px-4 py-3 text-sm text-rose-200"
-        >
-          {serverError}
-        </div>
-      )}
+      {serverError && <ErrorAlert message={serverError} />}
 
       <fieldset className="space-y-2">
         <legend className={labelClassName}>Account type</legend>
-        <div className="grid grid-cols-2 gap-3">
-          {(
-            [
-              { value: 'CANDIDATE', label: 'Candidate' },
-              { value: 'EMPLOYER', label: 'Employer' },
-            ] as const
-          ).map((option) => (
-            <label
-              key={option.value}
-              className={`flex cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm font-medium transition ${
-                values.role === option.value
-                  ? 'border-accent-bright bg-accent-primary/15 text-ink-primary'
-                  : 'border-line-subtle bg-canvas/70 text-ink-secondary hover:border-line-strong'
-              }`}
-            >
-              <input
-                type="radio"
-                name="role"
-                value={option.value}
-                checked={values.role === option.value}
-                onChange={(e) => handleChange('role', e.target.value as PublicRegistrationRole)}
-                className="accent-cyan-400"
-              />
-              <span>{option.label}</span>
-            </label>
-          ))}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {ROLE_OPTIONS.map((option) => {
+            const isSelected = values.role === option.value;
+            const inputId = `register-role-${option.value.toLowerCase()}`;
+            const descId = `${inputId}-desc`;
+            return (
+              <div
+                key={option.value}
+                onClick={() => handleChange('role', option.value)}
+                className={`cursor-pointer rounded-[var(--radius-control)] border px-3.5 py-3 transition-colors duration-150 ${
+                  isSelected
+                    ? 'border-accent-primary bg-accent-tint text-ink-primary'
+                    : 'border-line-subtle bg-surface text-ink-secondary hover:border-line-strong hover:bg-elevated/60'
+                }`}
+              >
+                <label htmlFor={inputId} className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    id={inputId}
+                    type="radio"
+                    name="role"
+                    value={option.value}
+                    checked={isSelected}
+                    onChange={(e) => handleChange('role', e.target.value as PublicRegistrationRole)}
+                    aria-describedby={descId}
+                    className="accent-accent-primary"
+                  />
+                  <span className="text-sm font-semibold text-ink-primary">{option.label}</span>
+                </label>
+                <p id={descId} className="mt-1 pl-6 text-xs text-ink-secondary">
+                  {option.description}
+                </p>
+              </div>
+            );
+          })}
         </div>
       </fieldset>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="register-first-name" className={labelClassName}>
-            First name
-          </label>
+        <FormField id="register-first-name" label="First name" error={errors.first_name}>
           <input
             id="register-first-name"
             name="first_name"
@@ -139,20 +200,11 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
             value={values.first_name}
             onChange={(e) => handleChange('first_name', e.target.value)}
             aria-invalid={Boolean(errors.first_name)}
-            aria-describedby={errors.first_name ? 'register-first-name-error' : undefined}
-            className={`mt-1.5 ${inputClassName}`}
+            className={inputClassName}
           />
-          {errors.first_name && (
-            <p id="register-first-name-error" className="mt-1 text-xs font-medium text-rose-300">
-              {errors.first_name}
-            </p>
-          )}
-        </div>
+        </FormField>
 
-        <div>
-          <label htmlFor="register-last-name" className={labelClassName}>
-            Last name
-          </label>
+        <FormField id="register-last-name" label="Last name" error={errors.last_name}>
           <input
             id="register-last-name"
             name="last_name"
@@ -162,21 +214,12 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
             value={values.last_name}
             onChange={(e) => handleChange('last_name', e.target.value)}
             aria-invalid={Boolean(errors.last_name)}
-            aria-describedby={errors.last_name ? 'register-last-name-error' : undefined}
-            className={`mt-1.5 ${inputClassName}`}
+            className={inputClassName}
           />
-          {errors.last_name && (
-            <p id="register-last-name-error" className="mt-1 text-xs font-medium text-rose-300">
-              {errors.last_name}
-            </p>
-          )}
-        </div>
+        </FormField>
       </div>
 
-      <div>
-        <label htmlFor="register-email" className={labelClassName}>
-          Email address
-        </label>
+      <FormField id="register-email" label="Email address" error={errors.email}>
         <input
           id="register-email"
           name="email"
@@ -184,21 +227,16 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
           autoComplete="username"
           spellCheck={false}
           required
+          placeholder="you@example.com"
           value={values.email}
           onChange={(e) => handleChange('email', e.target.value)}
           aria-invalid={Boolean(errors.email)}
-          aria-describedby={errors.email ? 'register-email-error' : undefined}
-          className={`mt-1.5 ${inputClassName}`}
+          className={inputClassName}
         />
-        {errors.email && (
-          <p id="register-email-error" className="mt-1 text-xs font-medium text-rose-300">
-            {errors.email}
-          </p>
-        )}
-      </div>
+      </FormField>
 
       <div>
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label htmlFor="register-password" className={labelClassName}>
             Password
           </label>
@@ -206,9 +244,10 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
             type="button"
             aria-pressed={showPassword}
             onClick={() => setShowPassword((prev) => !prev)}
-            className="text-xs font-medium text-accent-bright hover:text-ink-primary"
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 py-0.5 text-xs font-medium text-accent-primary transition-colors hover:bg-accent-tint hover:text-accent-hover"
           >
-            {showPassword ? 'Hide password' : 'Show password'}
+            <PasswordVisibilityIcon visible={showPassword} />
+            <span>{showPassword ? 'Hide password' : 'Show password'}</span>
           </button>
         </div>
         <input
@@ -226,20 +265,23 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
           }
           className={`mt-1.5 ${inputClassName}`}
         />
-        <p id="register-password-help" className="mt-1 text-xs text-ink-muted">
-          Minimum 8 characters.
-        </p>
+        {!errors.password && (
+          <p id="register-password-help" className={fieldHintClassName}>
+            Use at least 8 characters with a mix of letters, numbers, or symbols.
+          </p>
+        )}
         {errors.password && (
-          <p id="register-password-error" className="mt-1 text-xs font-medium text-rose-300">
+          <p id="register-password-error" role="alert" className={fieldErrorClassName}>
             {errors.password}
           </p>
         )}
       </div>
 
-      <div>
-        <label htmlFor="register-confirm-password" className={labelClassName}>
-          Confirm password
-        </label>
+      <FormField
+        id="register-confirm-password"
+        label="Confirm password"
+        error={errors.confirmPassword}
+      >
         <input
           id="register-confirm-password"
           name="confirmPassword"
@@ -249,20 +291,11 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
           value={values.confirmPassword}
           onChange={(e) => handleChange('confirmPassword', e.target.value)}
           aria-invalid={Boolean(errors.confirmPassword)}
-          aria-describedby={errors.confirmPassword ? 'register-confirm-password-error' : undefined}
-          className={`mt-1.5 ${inputClassName}`}
+          className={inputClassName}
         />
-        {errors.confirmPassword && (
-          <p
-            id="register-confirm-password-error"
-            className="mt-1 text-xs font-medium text-rose-300"
-          >
-            {errors.confirmPassword}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      <Button type="submit" disabled={isSubmitting} className="w-full">
+      <Button type="submit" size="lg" disabled={isSubmitting} className="mt-1 w-full">
         {isSubmitting ? 'Creating account...' : 'Create account'}
       </Button>
     </form>

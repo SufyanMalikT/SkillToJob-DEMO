@@ -2,6 +2,7 @@ import { Float, Sparkles } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { useTheme } from '../../theme/useTheme';
 
 interface SkillNetworkSceneProps {
   isPaused: boolean;
@@ -12,10 +13,12 @@ interface NetworkData {
   edgePositions: Float32Array;
 }
 
-function buildNetworkData(): NetworkData {
+function buildNetworkData(isDark: boolean): NetworkData {
   const count = 20;
   const radius = 1.68;
-  const palette = ['#22d3ee', '#14b8a6', '#38bdf8'];
+  const palette = isDark
+    ? ['#5dd6c0', '#34d399', '#38bdf8']
+    : ['#0f766e', '#059669', '#0284c7'];
   const points: THREE.Vector3[] = [];
 
   for (let i = 0; i < count; i += 1) {
@@ -56,12 +59,34 @@ function buildNetworkData(): NetworkData {
   };
 }
 
-function SkillGlobe({ isPaused }: { isPaused: boolean }) {
+function SkillGlobe({ isPaused, isDark }: { isPaused: boolean; isDark: boolean }) {
   const groupRef = useRef<THREE.Group>(null);
   const ringOneRef = useRef<THREE.Mesh>(null);
   const ringTwoRef = useRef<THREE.Mesh>(null);
 
-  const network = useMemo(() => buildNetworkData(), []);
+  const network = useMemo(() => buildNetworkData(isDark), [isDark]);
+
+  const colors = isDark
+    ? {
+        core: '#142124',
+        wireframe: '#5dd6c0',
+        edges: '#38bdf8',
+        ringOne: '#5dd6c0',
+        ringTwo: '#34d399',
+        tileBase: '#19272a',
+        tileEmissiveA: '#5dd6c0',
+        tileEmissiveB: '#34d399',
+      }
+    : {
+        core: '#eff2ef',
+        wireframe: '#0f766e',
+        edges: '#0284c7',
+        ringOne: '#0f766e',
+        ringTwo: '#059669',
+        tileBase: '#ffffff',
+        tileEmissiveA: '#0f766e',
+        tileEmissiveB: '#0284c7',
+      };
 
   useFrame((state, delta) => {
     if (isPaused || !groupRef.current) {
@@ -71,7 +96,6 @@ function SkillGlobe({ isPaused }: { isPaused: boolean }) {
     const clampedDelta = Math.min(delta, 0.05);
     groupRef.current.rotation.y += clampedDelta * 0.14;
 
-    // Gentle pointer parallax without sudden camera jumps
     const targetX = state.pointer.y * 0.18;
     const targetZ = -state.pointer.x * 0.12;
     groupRef.current.rotation.x = THREE.MathUtils.lerp(
@@ -95,30 +119,32 @@ function SkillGlobe({ isPaused }: { isPaused: boolean }) {
 
   return (
     <group ref={groupRef}>
-      {/* Inner core sphere */}
       <mesh>
         <icosahedronGeometry args={[1.18, 2]} />
         <meshStandardMaterial
-          color="#0b1930"
-          roughness={0.5}
-          metalness={0.35}
+          color={colors.core}
+          roughness={0.55}
+          metalness={isDark ? 0.35 : 0.15}
           transparent
-          opacity={0.78}
+          opacity={isDark ? 0.78 : 0.88}
         />
       </mesh>
 
-      {/* Geodesic wireframe shell */}
       <mesh>
         <icosahedronGeometry args={[1.42, 2]} />
-        <meshBasicMaterial color="#22d3ee" wireframe transparent opacity={0.18} />
+        <meshBasicMaterial
+          color={colors.wireframe}
+          wireframe
+          transparent
+          opacity={isDark ? 0.18 : 0.22}
+        />
       </mesh>
 
-      {/* Connected skill & evidence nodes */}
       <lineSegments>
         <bufferGeometry>
           <bufferAttribute attach="attributes-position" args={[network.edgePositions, 3]} />
         </bufferGeometry>
-        <lineBasicMaterial color="#38bdf8" transparent opacity={0.35} />
+        <lineBasicMaterial color={colors.edges} transparent opacity={isDark ? 0.35 : 0.42} />
       </lineSegments>
 
       {network.nodes.map((node, index) => (
@@ -127,31 +153,29 @@ function SkillGlobe({ isPaused }: { isPaused: boolean }) {
           <meshStandardMaterial
             color={node.color}
             emissive={node.color}
-            emissiveIntensity={0.85}
+            emissiveIntensity={isDark ? 0.75 : 0.35}
           />
         </mesh>
       ))}
 
-      {/* Orbital verification pathways */}
       <mesh ref={ringOneRef} rotation={[Math.PI / 2.6, 0.35, 0]}>
         <torusGeometry args={[2.12, 0.01, 12, 84]} />
-        <meshBasicMaterial color="#22d3ee" transparent opacity={0.42} />
+        <meshBasicMaterial color={colors.ringOne} transparent opacity={isDark ? 0.4 : 0.35} />
       </mesh>
 
       <mesh ref={ringTwoRef} rotation={[-Math.PI / 3.1, -0.45, 0.2]}>
         <torusGeometry args={[2.28, 0.008, 12, 84]} />
-        <meshBasicMaterial color="#14b8a6" transparent opacity={0.32} />
+        <meshBasicMaterial color={colors.ringTwo} transparent opacity={isDark ? 0.32 : 0.28} />
       </mesh>
 
-      {/* Floating evidence credential tiles */}
       <Float speed={isPaused ? 0 : 1.4} rotationIntensity={0.2} floatIntensity={0.25}>
         <mesh position={[2.05, 0.58, 0.55]} rotation={[0.2, -0.4, 0.1]}>
           <boxGeometry args={[0.34, 0.22, 0.025]} />
           <meshStandardMaterial
-            color="#11213d"
-            emissive="#06b6d4"
-            emissiveIntensity={0.28}
-            roughness={0.3}
+            color={colors.tileBase}
+            emissive={colors.tileEmissiveA}
+            emissiveIntensity={isDark ? 0.28 : 0.18}
+            roughness={0.35}
           />
         </mesh>
       </Float>
@@ -160,10 +184,10 @@ function SkillGlobe({ isPaused }: { isPaused: boolean }) {
         <mesh position={[-1.98, -0.52, 0.65]} rotation={[-0.15, 0.45, -0.1]}>
           <boxGeometry args={[0.32, 0.2, 0.025]} />
           <meshStandardMaterial
-            color="#11213d"
-            emissive="#14b8a6"
-            emissiveIntensity={0.28}
-            roughness={0.3}
+            color={colors.tileBase}
+            emissive={colors.tileEmissiveB}
+            emissiveIntensity={isDark ? 0.28 : 0.18}
+            roughness={0.35}
           />
         </mesh>
       </Float>
@@ -172,6 +196,9 @@ function SkillGlobe({ isPaused }: { isPaused: boolean }) {
 }
 
 export default function SkillNetworkScene({ isPaused }: SkillNetworkSceneProps) {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+
   return (
     <Canvas
       dpr={[1, 1.5]}
@@ -179,17 +206,17 @@ export default function SkillNetworkScene({ isPaused }: SkillNetworkSceneProps) 
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
       className="h-full w-full"
     >
-      <ambientLight intensity={0.7} />
-      <pointLight position={[5, 4, 5]} intensity={2.2} color="#22d3ee" />
-      <pointLight position={[-5, -3, -4]} intensity={1.1} color="#14b8a6" />
-      <SkillGlobe isPaused={isPaused} />
+      <ambientLight intensity={isDark ? 0.7 : 1.15} />
+      <pointLight position={[5, 4, 5]} intensity={isDark ? 2.2 : 1.6} color={isDark ? '#5dd6c0' : '#0f766e'} />
+      <pointLight position={[-5, -3, -4]} intensity={isDark ? 1.1 : 0.9} color={isDark ? '#38bdf8' : '#0284c7'} />
+      <SkillGlobe isPaused={isPaused} isDark={isDark} />
       <Sparkles
-        count={52}
+        count={36}
         scale={4.8}
-        size={1.6}
-        speed={isPaused ? 0 : 0.22}
-        opacity={0.45}
-        color="#22d3ee"
+        size={1.4}
+        speed={isPaused ? 0 : 0.2}
+        opacity={isDark ? 0.4 : 0.25}
+        color={isDark ? '#5dd6c0' : '#0f766e'}
       />
     </Canvas>
   );
