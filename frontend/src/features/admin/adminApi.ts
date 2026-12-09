@@ -4,6 +4,8 @@ import type {
   AdminAttemptIntegrityDetailResponse,
   AdminAttemptsListResponse,
   AdminEmployerShortlistResponse,
+  AdminIntegrityDecisionPayload,
+  AdminIntegrityDecisionResponse,
   AdminIntegrityReviewListResponse,
   AdminOverviewResponse,
   AdminUserDetail,
@@ -176,4 +178,15 @@ export async function getAdminAttemptIntegrity(
   );
 }
 
-
+export async function submitAdminIntegrityDecision(
+  attemptId: string,
+  payload: AdminIntegrityDecisionPayload,
+): Promise<AdminIntegrityDecisionResponse> {
+  return authenticatedRequest<AdminIntegrityDecisionResponse>(
+    `/v1/admin/integrity-reviews/${encodeURIComponent(attemptId)}/decision/`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}

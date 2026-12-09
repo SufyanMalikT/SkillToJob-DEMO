@@ -530,14 +530,20 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
     expect(auditItems[1]).toHaveTextContent('Admin admin-1');
     expect(auditItems[1]).toHaveTextContent('Opened timeline for verification check.');
 
-    // Read-only & confidentiality protections
+    // In Milestone 4B: Under review offers Clear Review, Issue Warning, Confirm Violation; but NOT Start Review or destructive actions
+    expect(screen.getByRole('button', { name: 'Clear Review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Issue Warning' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm Violation' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Review' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', {
-        name: /clear|warning|confirm violation|approve|reject|revoke|adjust score|delete/i,
+        name: /approve|reject|revoke|adjust score|delete/i,
       }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText('secret-internal-reviewer-id')).not.toBeInTheDocument();
-    expect(screen.queryByText(/response_text|selected_option_id|correct_option_id|overall_feedback/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/response_text|selected_option_id|correct_option_id|overall_feedback/i),
+    ).not.toBeInTheDocument();
   });
 
   it('4. renders empty client events and empty audit history states cleanly without fabricating items', async () => {
@@ -632,5 +638,406 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
         name: /Ada Lovelace — Systems Architecture Practicum/i,
       }),
     ).toBeInTheDocument();
+  });
+
+  it('6. renders status-appropriate decision controls for PENDING, final statuses, and unflagged attempts', async () => {
+    const pendingDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: 'PENDING',
+      review: {
+        ...populatedDetail.review!,
+        status: 'PENDING',
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-pending/integrity/')) {
+        return jsonResponse(pendingDetail);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    const pendingView = renderAt(['/admin/integrity-reviews/att-pending']);
+    await screen.findByRole('heading', {
+      name: /Ada Lovelace — Systems Architecture Practicum/i,
+    });
+
+    // PENDING allows all 4 transitions:
+    expect(screen.getByRole('button', { name: 'Start Review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear Review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Issue Warning' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm Violation' })).toBeInTheDocument();
+    pendingView.unmount();
+
+    // Final status CLEARED
+    const clearedDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: 'CLEARED',
+      review: {
+        ...populatedDetail.review!,
+        status: 'CLEARED',
+        latest_decision_at: '2026-12-08T11:00:00Z',
+        reviewer_id: 'admin-1',
+      },
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-cleared/integrity/')) {
+        return jsonResponse(clearedDetail);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    const clearedView = renderAt(['/admin/integrity-reviews/att-cleared']);
+    expect(
+      await screen.findByText(
+        'Review outcome finalized: Cleared. No further decision controls are available.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Issue Warning' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm Violation' })).not.toBeInTheDocument();
+    clearedView.unmount();
+
+    // Final status VIOLATION_CONFIRMED
+    const violationDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: 'VIOLATION_CONFIRMED',
+      review: {
+        ...populatedDetail.review!,
+        status: 'VIOLATION_CONFIRMED',
+        latest_decision_at: '2026-12-08T11:00:00Z',
+        reviewer_id: 'admin-1',
+      },
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-violation/integrity/')) {
+        return jsonResponse(violationDetail);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    const violationView = renderAt(['/admin/integrity-reviews/att-violation']);
+    expect(
+      await screen.findByText(
+        'Review outcome finalized: Violation confirmed. No further decision controls are available.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm Violation' })).not.toBeInTheDocument();
+    violationView.unmount();
+
+    // Unflagged / null review_status
+    const nullDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: null,
+      review: null,
+      integrity_review_required: false,
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-null/integrity/')) {
+        return jsonResponse(nullDetail);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    const nullView = renderAt(['/admin/integrity-reviews/att-null']);
+    expect(
+      await screen.findByText('No integrity review recorded for this attempt.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear Review' })).not.toBeInTheDocument();
+    nullView.unmount();
+  });
+
+  it('7. enforces rationale length constraints, character count display, and cancellation in decision modal', async () => {
+    const user = userEvent.setup();
+    const pendingDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: 'PENDING',
+      review: {
+        ...populatedDetail.review!,
+        status: 'PENDING',
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-required-101/integrity/')) {
+        return jsonResponse(pendingDetail);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAt(['/admin/integrity-reviews/att-required-101']);
+
+    await screen.findByRole('heading', {
+      name: /Ada Lovelace — Systems Architecture Practicum/i,
+    });
+
+    // Open Issue Warning modal
+    const issueWarningBtn = screen.getByRole('button', { name: 'Issue Warning' });
+    await user.click(issueWarningBtn);
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Review Decision: Issue Warning' })).toBeInTheDocument();
+    expect(within(dialog).getByText('Intended Status Transition:')).toBeInTheDocument();
+    expect(within(dialog).getByText('Pending review')).toBeInTheDocument();
+    expect(within(dialog).getByText('Warning issued')).toBeInTheDocument();
+
+    // Check special policy disclosure for WARNING_ISSUED
+    expect(
+      within(dialog).getByText(
+        'Records administrative caution; does not modify assessment scores.',
+      ),
+    ).toBeInTheDocument();
+
+    const textarea = within(dialog).getByRole('textbox', { name: /Administrative Rationale/i });
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm Warning' });
+    const counter = within(dialog).getByText('0 / 2,000 characters');
+    expect(counter).toBeInTheDocument();
+    expect(confirmBtn).toBeDisabled();
+
+    // Type 4 characters (< 5 min required)
+    await user.type(textarea, 'Warn');
+    expect(within(dialog).getByText('4 / 2,000 characters')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 more character needed.')).toBeInTheDocument();
+    expect(confirmBtn).toBeDisabled();
+
+    // Type 5th character -> becomes enabled
+    await user.type(textarea, '!');
+    expect(within(dialog).getByText('5 / 2,000 characters')).toBeInTheDocument();
+    expect(confirmBtn).toBeEnabled();
+
+    // Cancel closes dialog without any API call
+    const cancelBtn = within(dialog).getByRole('button', { name: 'Cancel' });
+    await user.click(cancelBtn);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/decision/'))).toBe(false);
+  });
+
+  it('8. displays special policy disclosure for VIOLATION_CONFIRMED and submits decision with full server reconciliation', async () => {
+    const user = userEvent.setup();
+    let detailCalls = 0;
+
+    const reconciledDetail: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      review_status: 'VIOLATION_CONFIRMED',
+      review: {
+        ...populatedDetail.review!,
+        status: 'VIOLATION_CONFIRMED',
+        reviewer_id: 'admin-1',
+        latest_decision_at: '2026-12-08T11:00:00Z',
+        updated_at: '2026-12-08T11:00:00Z',
+      },
+      audit_history: [
+        ...populatedDetail.audit_history,
+        {
+          id: 'aud-3',
+          review_id: 'rev-1',
+          attempt_id: 'att-required-101',
+          admin_id: 'admin-1',
+          action: 'DECISION_RECORDED',
+          previous_status: 'UNDER_REVIEW',
+          new_status: 'VIOLATION_CONFIRMED',
+          explanation: 'Substantiated unauthorized external assistance during timed session.',
+          created_at: '2026-12-08T11:00:00Z',
+        },
+      ],
+    };
+
+    let decisionRequestBody: unknown = null;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-required-101/integrity/')) {
+        detailCalls += 1;
+        if (detailCalls === 1) return jsonResponse(populatedDetail);
+        return jsonResponse(reconciledDetail);
+      }
+      if (url.endsWith('/v1/admin/integrity-reviews/att-required-101/decision/')) {
+        decisionRequestBody = JSON.parse(String(init?.body));
+        return jsonResponse({
+          ...reconciledDetail.review,
+          review: reconciledDetail.review,
+          audit_entry: reconciledDetail.audit_history[reconciledDetail.audit_history.length - 1],
+        });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAt(['/admin/integrity-reviews/att-required-101']);
+
+    await screen.findByRole('heading', {
+      name: /Ada Lovelace — Systems Architecture Practicum/i,
+    });
+
+    // Open Confirm Violation modal
+    await user.click(screen.getByRole('button', { name: 'Confirm Violation' }));
+    const dialog = screen.getByRole('dialog');
+
+    // Verify special policy disclosure for VIOLATION_CONFIRMED
+    expect(
+      within(dialog).getByText(
+        'Records administrative finding; does not automatically fail assessment or revoke verified skills.',
+      ),
+    ).toBeInTheDocument();
+
+    const textarea = within(dialog).getByRole('textbox', { name: /Administrative Rationale/i });
+    const rationaleText =
+      'Substantiated unauthorized external assistance during timed session.';
+    await user.type(textarea, rationaleText);
+
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm Violation' });
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
+
+    // Modal closes
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Decision API was called with exact contract
+    expect(decisionRequestBody).toEqual({
+      status: 'VIOLATION_CONFIRMED',
+      rationale: rationaleText,
+    });
+
+    // Data reconciled: current status badge updated to Violation confirmed
+    expect(
+      screen.getByText(
+        'Review outcome finalized: Violation confirmed. No further decision controls are available.',
+      ),
+    ).toBeInTheDocument();
+
+    // Decision controls are gone
+    expect(screen.queryByRole('button', { name: 'Clear Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Issue Warning' })).not.toBeInTheDocument();
+
+    // Audit history immediately displays the newly created entry
+    const auditList = screen.getByRole('list', { name: 'Review audit history' });
+    const auditItems = within(auditList).getAllByRole('listitem');
+    expect(auditItems).toHaveLength(3);
+    expect(auditItems[2]).toHaveTextContent('Decision Recorded');
+    expect(auditItems[2]).toHaveTextContent('Under review → Violation confirmed');
+    expect(auditItems[2]).toHaveTextContent(rationaleText);
+    expect(auditItems[2]).toHaveTextContent('Admin admin-1');
+  });
+
+  it('9. handles backend 400 validation error and 500 server error inside the modal without closing', async () => {
+    const user = userEvent.setup();
+    let decisionCalls = 0;
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-required-101/integrity/')) {
+        return jsonResponse(populatedDetail);
+      }
+      if (url.endsWith('/v1/admin/integrity-reviews/att-required-101/decision/')) {
+        decisionCalls += 1;
+        if (decisionCalls === 1) {
+          return jsonResponse(
+            { detail: 'Cannot change review status once a final decision has been recorded.' },
+            400,
+          );
+        }
+        return jsonResponse({ detail: 'Internal server error' }, 500);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAt(['/admin/integrity-reviews/att-required-101']);
+    await screen.findByRole('heading', {
+      name: /Ada Lovelace — Systems Architecture Practicum/i,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Clear Review' }));
+    const dialog = screen.getByRole('dialog');
+    const textarea = within(dialog).getByRole('textbox', { name: /Administrative Rationale/i });
+    await user.type(textarea, 'Signals reviewed and deemed false positives.');
+
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm Clear Review' });
+    await user.click(confirmBtn);
+
+    // Modal stays open and displays 400 error banner
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Unable to record decision');
+    expect(alert).toHaveTextContent(
+      'Cannot change review status once a final decision has been recorded.',
+    );
+    expect(textarea).toHaveValue('Signals reviewed and deemed false positives.');
+
+    // Second click returns 500 error
+    await user.click(confirmBtn);
+    expect(
+      await within(dialog).findByText('Internal server error'),
+    ).toBeInTheDocument();
+  });
+
+  it('10. prevents duplicate decision submissions while request is in flight', async () => {
+    const user = userEvent.setup();
+    const deferredDecision = deferredResponse();
+    let decisionCount = 0;
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-required-101/integrity/')) {
+        return jsonResponse(populatedDetail);
+      }
+      if (url.endsWith('/v1/admin/integrity-reviews/att-required-101/decision/')) {
+        decisionCount += 1;
+        return deferredDecision.promise;
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAt(['/admin/integrity-reviews/att-required-101']);
+    await screen.findByRole('heading', {
+      name: /Ada Lovelace — Systems Architecture Practicum/i,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Clear Review' }));
+    const dialog = screen.getByRole('dialog');
+    const textarea = within(dialog).getByRole('textbox', { name: /Administrative Rationale/i });
+    await user.type(textarea, 'Verified that no misconduct occurred during the attempt.');
+
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm Clear Review' });
+    await user.click(confirmBtn);
+
+    // Button enters loading state and is disabled
+    expect(confirmBtn).toHaveTextContent('Submitting...');
+    expect(confirmBtn).toBeDisabled();
+
+    // Extra click while in flight
+    await user.click(confirmBtn);
+    expect(decisionCount).toBe(1);
+
+    // Resolve deferred promise
+    await act(async () => {
+      deferredDecision.resolve(
+        jsonResponse({
+          ...populatedDetail.review,
+          status: 'CLEARED',
+          review: populatedDetail.review,
+          audit_entry: populatedDetail.audit_history[0],
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

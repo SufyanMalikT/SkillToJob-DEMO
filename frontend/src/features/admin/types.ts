@@ -496,4 +496,18 @@ export interface AdminAttemptIntegrityDetailResponse {
   audit_history: AdminIntegrityReviewAuditEntry[];
 }
 
+export type AdminDecisionTargetStatus =
+  | 'UNDER_REVIEW'
+  | 'CLEARED'
+  | 'WARNING_ISSUED'
+  | 'VIOLATION_CONFIRMED';
 
+export interface AdminIntegrityDecisionPayload {
+  status: AdminDecisionTargetStatus;
+  rationale: string;
+}
+
+export interface AdminIntegrityDecisionResponse extends AdminIntegrityReviewRecord {
+  review: AdminIntegrityReviewRecord;
+  audit_entry: AdminIntegrityReviewAuditEntry;
+}

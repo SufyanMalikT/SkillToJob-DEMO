@@ -3,11 +3,19 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { Badge, type BadgeVariant } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
+import { Dialog } from '../../../components/ui/Dialog';
+import {
+  fieldErrorClassName,
+  fieldHintClassName,
+  labelClassName,
+  textareaClassName,
+} from '../../../components/ui/formStyles';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { AuthApiError } from '../../auth/authApi';
-import { getAdminAttemptIntegrity } from '../adminApi';
+import { getAdminAttemptIntegrity, submitAdminIntegrityDecision } from '../adminApi';
 import type {
   AdminAttemptIntegrityDetailResponse,
+  AdminDecisionTargetStatus,
   AdminIntegrityClientEvent,
   AdminIntegrityEventMetadata,
   AdminIntegrityLifecycleEvent,
@@ -287,6 +295,32 @@ function formatAuditActionLabel(
   return 'Status Updated';
 }
 
+function formatTargetStatusDialogTitle(target: AdminDecisionTargetStatus): string {
+  switch (target) {
+    case 'UNDER_REVIEW':
+      return 'Start Review';
+    case 'CLEARED':
+      return 'Clear Review';
+    case 'WARNING_ISSUED':
+      return 'Issue Warning';
+    case 'VIOLATION_CONFIRMED':
+      return 'Confirm Violation';
+  }
+}
+
+function formatConfirmButtonLabel(target: AdminDecisionTargetStatus): string {
+  switch (target) {
+    case 'UNDER_REVIEW':
+      return 'Confirm Start Review';
+    case 'CLEARED':
+      return 'Confirm Clear Review';
+    case 'WARNING_ISSUED':
+      return 'Confirm Warning';
+    case 'VIOLATION_CONFIRMED':
+      return 'Confirm Violation';
+  }
+}
+
 export function AdminIntegrityDetailPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const location = useLocation();
@@ -295,6 +329,71 @@ export function AdminIntegrityDetailPage() {
   const [reloadTick, setReloadTick] = useState(0);
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('ALL');
 
+  const [decisionModalTarget, setDecisionModalTarget] =
+    useState<AdminDecisionTargetStatus | null>(null);
+  const [decisionRationale, setDecisionRationale] = useState('');
+  const [submittingDecision, setSubmittingDecision] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+
+  const trimmedRationale = decisionRationale.trim();
+  const isRationaleTooShort = trimmedRationale.length < 5;
+  const isRationaleTooLong = decisionRationale.length > 2000;
+  const isRationaleValid = !isRationaleTooShort && !isRationaleTooLong;
+
+  const handleCloseDecisionModal = () => {
+    if (submittingDecision) {
+      return;
+    }
+    setDecisionModalTarget(null);
+    setDecisionRationale('');
+    setDecisionError(null);
+  };
+
+  const handleOpenDecisionModal = (target: AdminDecisionTargetStatus) => {
+    setDecisionModalTarget(target);
+    setDecisionRationale('');
+    setDecisionError(null);
+  };
+
+  const handleSubmitDecision = async () => {
+    if (submittingRef.current || !decisionModalTarget || !isRationaleValid || !attemptId?.trim()) {
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmittingDecision(true);
+    setDecisionError(null);
+
+    try {
+      await submitAdminIntegrityDecision(attemptId.trim(), {
+        status: decisionModalTarget,
+        rationale: trimmedRationale,
+      });
+
+      const refreshed = await getAdminAttemptIntegrity(attemptId.trim());
+      setSettledState({
+        requestKey,
+        data: refreshed,
+        error: null,
+      });
+
+      setDecisionModalTarget(null);
+      setDecisionRationale('');
+      setDecisionError(null);
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        setDecisionError(err.message);
+      } else {
+        setDecisionError(
+          'Unable to record decision due to a network or server issue. Please try again.',
+        );
+      }
+    } finally {
+      setSubmittingDecision(false);
+      submittingRef.current = false;
+    }
+  };
   const requestKey = `${attemptId ?? ''}:${reloadTick}`;
   const [settledState, setSettledState] = useState<{
     requestKey: string;
@@ -651,7 +750,137 @@ export function AdminIntegrityDetailPage() {
             </Card>
           </section>
 
-          {/* 2. Integrity Signal Summary */}
+          {/* 2. Administrative Review Decisions */}
+          <section aria-labelledby="review-decisions-heading">
+            <Card className="p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-subtle pb-4">
+                <div>
+                  <h2 id="review-decisions-heading" className="text-base font-semibold text-ink-primary">
+                    Administrative Review Decisions
+                  </h2>
+                  <p className="mt-0.5 text-xs text-ink-secondary">
+                    Record formal findings, advance investigation stages, or finalize outcomes with audited rationale.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-ink-muted">Current status:</span>
+                  <Badge variant={getReviewStatusBadgeVariant(data.review_status)}>
+                    {formatReviewStatusLabel(data.review_status)}
+                  </Badge>
+                </div>
+              </div>
+
+              <div className="mt-4">
+                {data.review_status === 'PENDING' && (
+                  <div className="space-y-3">
+                    <p className="text-xs text-ink-secondary">
+                      This attempt is flagged and pending evaluation. Select an administrative action to proceed:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('UNDER_REVIEW')}
+                      >
+                        Start Review
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('CLEARED')}
+                      >
+                        Clear Review
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('WARNING_ISSUED')}
+                      >
+                        Issue Warning
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('VIOLATION_CONFIRMED')}
+                      >
+                        Confirm Violation
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {data.review_status === 'UNDER_REVIEW' && (
+                  <div className="space-y-3">
+                    <p className="text-xs text-ink-secondary">
+                      This attempt is currently under active review. Select an administrative decision below once examination of the signals is complete:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('CLEARED')}
+                      >
+                        Clear Review
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('WARNING_ISSUED')}
+                      >
+                        Issue Warning
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={() => handleOpenDecisionModal('VIOLATION_CONFIRMED')}
+                      >
+                        Confirm Violation
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {(data.review_status === 'CLEARED' ||
+                  data.review_status === 'WARNING_ISSUED' ||
+                  data.review_status === 'VIOLATION_CONFIRMED') && (
+                  <div className="rounded-md border border-line-subtle bg-subtle p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-ink-primary">
+                        Review outcome finalized:
+                      </span>
+                      <Badge variant={getReviewStatusBadgeVariant(data.review_status)}>
+                        {formatReviewStatusLabel(data.review_status)}
+                      </Badge>
+                    </div>
+                    <p className="mt-1.5 text-xs text-ink-secondary">
+                      Review outcome finalized: {formatReviewStatusLabel(data.review_status)}. No further decision controls are available.
+                    </p>
+                    {data.review?.latest_decision_at && (
+                      <p className="mt-1 font-mono text-xs text-ink-muted">
+                        Decision recorded on {formatDateTime(data.review.latest_decision_at)}
+                        {data.review.reviewer_id ? ` by Admin ${data.review.reviewer_id}` : ''}.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {data.review_status === null && (
+                  <div className="rounded-md border border-line-subtle bg-subtle p-4 text-xs text-ink-secondary">
+                    No integrity review recorded for this attempt.
+                  </div>
+                )}
+              </div>
+            </Card>
+          </section>
+
+          {/* 3. Integrity Signal Summary */}
           <section aria-labelledby="signal-summary-heading">
             <Card className="p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line-subtle pb-4">
@@ -942,6 +1171,165 @@ export function AdminIntegrityDetailPage() {
           </section>
         </div>
       )}
+
+      {/* Rationale Confirmation Dialog */}
+      <Dialog
+        open={decisionModalTarget !== null}
+        onClose={handleCloseDecisionModal}
+        title={
+          decisionModalTarget
+            ? `Review Decision: ${formatTargetStatusDialogTitle(decisionModalTarget)}`
+            : 'Review Decision'
+        }
+        eyebrow="Administrative Integrity Review"
+        disableClose={submittingDecision}
+        maxWidthClassName="max-w-xl"
+      >
+        {decisionModalTarget && (
+          <div className="space-y-4">
+            {/* Status transition display */}
+            <div className="rounded-md border border-line-subtle bg-subtle p-3 text-xs">
+              <span className="font-medium text-ink-muted">Intended Status Transition:</span>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span className="text-ink-secondary">From</span>
+                <Badge variant={getReviewStatusBadgeVariant(data?.review_status ?? null)}>
+                  {formatReviewStatusLabel(data?.review_status ?? null)}
+                </Badge>
+                <span className="text-ink-muted" aria-hidden="true">
+                  →
+                </span>
+                <span className="text-ink-secondary">To</span>
+                <Badge variant={getReviewStatusBadgeVariant(decisionModalTarget)}>
+                  {formatReviewStatusLabel(decisionModalTarget)}
+                </Badge>
+              </div>
+            </div>
+
+            {/* Special Policy Disclosures */}
+            {decisionModalTarget === 'VIOLATION_CONFIRMED' && (
+              <div
+                role="note"
+                className="rounded-md border border-status-danger-border bg-status-danger-bg p-3.5 text-xs leading-relaxed text-status-danger-fg"
+              >
+                <p className="font-semibold">Special Policy Disclosure Warning:</p>
+                <p className="mt-1">
+                  Records administrative finding; does not automatically fail assessment or revoke verified skills.
+                </p>
+              </div>
+            )}
+
+            {decisionModalTarget === 'WARNING_ISSUED' && (
+              <div
+                role="note"
+                className="rounded-md border border-line-strong bg-subtle p-3.5 text-xs leading-relaxed text-ink-primary"
+              >
+                <p className="font-semibold text-accent-primary">Special Policy Disclosure Warning:</p>
+                <p className="mt-1 text-ink-secondary">
+                  Records administrative caution; does not modify assessment scores.
+                </p>
+              </div>
+            )}
+
+            {decisionModalTarget === 'UNDER_REVIEW' && (
+              <div className="rounded-md border border-line-subtle bg-subtle p-3 text-xs leading-relaxed text-ink-secondary">
+                Moves attempt into active administrator review. Indicates an administrator is currently inspecting the integrity timeline.
+              </div>
+            )}
+
+            {decisionModalTarget === 'CLEARED' && (
+              <div className="rounded-md border border-line-subtle bg-subtle p-3 text-xs leading-relaxed text-ink-secondary">
+                Clears integrity flags for this attempt. Confirms no administrative violations were substantiated.
+              </div>
+            )}
+
+            {/* Error Alert */}
+            {decisionError && (
+              <div
+                role="alert"
+                className="rounded-md border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger-fg"
+              >
+                <p className="font-semibold">Unable to record decision</p>
+                <p className="mt-0.5">{decisionError}</p>
+              </div>
+            )}
+
+            {/* Rationale input */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="decision-rationale-input" className={labelClassName}>
+                  Administrative Rationale <span className="text-status-danger-fg" aria-hidden="true">*</span>
+                </label>
+                <span
+                  id="decision-rationale-counter"
+                  className={`font-mono text-xs ${
+                    decisionRationale.length > 2000
+                      ? 'font-bold text-status-danger-fg'
+                      : 'text-ink-muted'
+                  }`}
+                >
+                  {`${decisionRationale.length} / 2,000 characters`}
+                </span>
+              </div>
+
+              <textarea
+                id="decision-rationale-input"
+                name="rationale"
+                rows={4}
+                className={textareaClassName}
+                placeholder="Enter justification for this review decision (minimum 5 characters)..."
+                value={decisionRationale}
+                disabled={submittingDecision}
+                onChange={(e) => {
+                  setDecisionRationale(e.target.value);
+                  if (decisionError) setDecisionError(null);
+                }}
+                aria-describedby="decision-rationale-hint decision-rationale-counter"
+                required
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p id="decision-rationale-hint" className={fieldHintClassName}>
+                  Non-empty explanation between 5 and 2,000 characters is required.
+                </p>
+                {trimmedRationale.length > 0 && trimmedRationale.length < 5 && (
+                  <p className={fieldErrorClassName}>
+                    {5 - trimmedRationale.length} more character
+                    {5 - trimmedRationale.length === 1 ? '' : 's'} needed.
+                  </p>
+                )}
+                {decisionRationale.length > 2000 && (
+                  <p className={fieldErrorClassName}>
+                    Exceeds 2,000 character limit by {decisionRationale.length - 2000} character
+                    {decisionRationale.length - 2000 === 1 ? '' : 's'}.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Modal actions */}
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line-subtle pt-4">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={submittingDecision}
+                onClick={handleCloseDecisionModal}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant={decisionModalTarget === 'VIOLATION_CONFIRMED' ? 'danger' : 'primary'}
+                size="sm"
+                disabled={!isRationaleValid || submittingDecision}
+                onClick={handleSubmitDecision}
+              >
+                {submittingDecision ? 'Submitting...' : formatConfirmButtonLabel(decisionModalTarget)}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }
