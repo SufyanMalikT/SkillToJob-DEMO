@@ -10,6 +10,10 @@ import { AuthApiError } from '../../auth/authApi';
 import { getCandidateAssessment, startAssessmentAttempt } from '../assessmentsApi';
 import { DifficultyBadge } from '../components/AssessmentBadges';
 import { useCameraIntegrityMonitor } from '../hooks/useCameraIntegrityMonitor';
+import {
+  getCameraActionLabel,
+  getCameraBadgePresentation,
+} from '../integrity/cameraDiagnostics';
 import type { CameraPolicy, CandidateAssessmentDetail } from '../types';
 
 export function AssessmentDetailPage() {
@@ -72,6 +76,7 @@ export function AssessmentDetailPage() {
 
   const {
     status: cameraStatus,
+    diagnosticCode: cameraDiagnosticCode,
     statusDetail: cameraStatusDetail,
     videoRef: cameraVideoRef,
     startCameraMonitoring,
@@ -139,27 +144,13 @@ export function AssessmentDetailPage() {
     );
   }
 
-  const preflightBadge =
-    cameraStatus === 'active'
-      ? { label: 'Camera Ready', variant: 'verified' as const }
-      : cameraStatus === 'requesting'
-        ? { label: 'Requesting Permission', variant: 'accent' as const }
-        : cameraStatus === 'denied'
-          ? { label: 'Permission Denied', variant: 'self-reported' as const }
-          : cameraStatus === 'unavailable'
-            ? { label: 'Unavailable', variant: 'danger' as const }
-            : cameraStatus === 'disconnected'
-              ? { label: 'Disconnected', variant: 'danger' as const }
-              : { label: 'Required', variant: 'self-reported' as const };
+  const preflightBadge = getCameraBadgePresentation(cameraStatus, cameraDiagnosticCode, {
+    context: 'preflight',
+    isRequired: requiresCamera,
+  });
 
-  const cameraActionLabel =
-    cameraStatus === 'requesting'
-      ? 'Requesting Camera...'
-      : cameraStatus === 'denied' ||
-          cameraStatus === 'unavailable' ||
-          cameraStatus === 'disconnected'
-        ? 'Retry Camera Permission'
-        : 'Enable Camera Monitoring';
+  const cameraActionLabel = getCameraActionLabel(cameraStatus, cameraDiagnosticCode);
+  const newTabHref = typeof window !== 'undefined' ? window.location.href : undefined;
 
   return (
     <div className="space-y-6">
@@ -296,15 +287,27 @@ export function AssessmentDetailPage() {
                   {hasActiveAttempt ? 'resume your attempt' : 'start this assessment'}.
                 </p>
               ) : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={cameraStatus === 'requesting'}
-                  onClick={() => void startCameraMonitoring()}
-                >
-                  {cameraActionLabel}
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={cameraStatus === 'requesting'}
+                    onClick={() => void startCameraMonitoring()}
+                  >
+                    {cameraActionLabel}
+                  </Button>
+                  {cameraDiagnosticCode === 'IFRAME_POLICY_BLOCKED' && newTabHref && (
+                    <a
+                      href={newTabHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={buttonClassNames({ variant: 'primary', size: 'sm' })}
+                    >
+                      Open in New Tab
+                    </a>
+                  )}
+                </>
               )}
             </div>
           </section>

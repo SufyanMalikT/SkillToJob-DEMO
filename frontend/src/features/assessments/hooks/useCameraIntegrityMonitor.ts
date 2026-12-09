@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { recordAttemptIntegrityEvent } from '../assessmentsApi';
 import {
+  buildCameraDiagnosticFailure,
+  CAMERA_DIAGNOSTIC_MESSAGES,
+  classifyCameraMediaError,
+  probeCameraEnvironment,
+  type CameraDiagnosticCode,
+  type CameraDiagnosticsInfo,
+} from '../integrity/cameraDiagnostics';
+import {
   createDefaultFaceDetector,
   isCameraMediaSupported,
   type FaceDetectorFactory,
   type FaceDetectorInstance,
 } from '../integrity/faceDetectionEngine';
 import type { IntegrityEventMetadata, IntegrityEventType } from '../types';
+
+export type { CameraDiagnosticCode, CameraDiagnosticsInfo } from '../integrity/cameraDiagnostics';
 
 export type CameraMonitorStatus =
   | 'off'
@@ -20,6 +30,8 @@ export type FacePresenceCondition = 'NONE' | 'ONE' | 'MULTIPLE' | null;
 
 export interface CameraMonitoringController {
   status: CameraMonitorStatus;
+  diagnosticCode: CameraDiagnosticCode | null;
+  diagnostics: CameraDiagnosticsInfo | null;
   faceCondition: FacePresenceCondition;
   statusDetail: string | null;
   hasActivatedInSession: boolean;
@@ -39,14 +51,6 @@ interface UseCameraIntegrityMonitorOptions {
 
 const DEFAULT_DETECTION_INTERVAL_MS = 1500;
 const DEFAULT_CONSECUTIVE_SAMPLES_THRESHOLD = 2;
-
-function isPermissionDeniedError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') {
-    return false;
-  }
-  const name = 'name' in err ? String(err.name) : '';
-  return name === 'NotAllowedError' || name === 'PermissionDeniedError';
-}
 
 function classifyFaceCondition(faceCount: number): Exclude<FacePresenceCondition, null> {
   if (faceCount <= 0) {
@@ -79,6 +83,8 @@ export function useCameraIntegrityMonitor({
   detectorFactory = createDefaultFaceDetector,
 }: UseCameraIntegrityMonitorOptions): CameraMonitoringController {
   const [internalStatus, setInternalStatus] = useState<CameraMonitorStatus>('off');
+  const [diagnosticCode, setDiagnosticCode] = useState<CameraDiagnosticCode | null>(null);
+  const [diagnostics, setDiagnostics] = useState<CameraDiagnosticsInfo | null>(null);
   const [faceCondition, setFaceCondition] = useState<FacePresenceCondition>(null);
   const [statusDetail, setStatusDetail] = useState<string | null>(null);
   const [hasActivatedInSession, setHasActivatedInSession] = useState(false);
@@ -170,6 +176,8 @@ export function useCameraIntegrityMonitor({
     teardownMediaResources();
     if (isMountedRef.current) {
       setInternalStatus('off');
+      setDiagnosticCode(null);
+      setDiagnostics(null);
       setFaceCondition(null);
       setStatusDetail(null);
     }
@@ -266,16 +274,25 @@ export function useCameraIntegrityMonitor({
     const sessionSeq = ++sessionSeqRef.current;
     teardownMediaResources();
 
-    if (!isCameraMediaSupported()) {
-      setInternalStatus('unavailable');
-      setFaceCondition(null);
-      setStatusDetail('Camera capture is not supported in this browser.');
-      return;
-    }
-
     setInternalStatus('requesting');
+    setDiagnosticCode(null);
+    setDiagnostics(null);
     setFaceCondition(null);
     setStatusDetail('Waiting for camera permission...');
+
+    if (!isCameraMediaSupported()) {
+      const env = await probeCameraEnvironment();
+      if (!isMountedRef.current || sessionSeq !== sessionSeqRef.current) {
+        return;
+      }
+      const code: CameraDiagnosticCode = 'CAMERA_UNAVAILABLE';
+      setInternalStatus('unavailable');
+      setDiagnosticCode(code);
+      setDiagnostics(buildCameraDiagnosticFailure(code, env));
+      setFaceCondition(null);
+      setStatusDetail(CAMERA_DIAGNOSTIC_MESSAGES[code]);
+      return;
+    }
 
     let acquiredStream: MediaStream;
     try {
@@ -287,17 +304,24 @@ export function useCameraIntegrityMonitor({
       if (!isMountedRef.current || sessionSeq !== sessionSeqRef.current) {
         return;
       }
-      if (isPermissionDeniedError(err)) {
+      const env = await probeCameraEnvironment();
+      if (!isMountedRef.current || sessionSeq !== sessionSeqRef.current) {
+        return;
+      }
+      const code = classifyCameraMediaError(err, env);
+      const failureDiagnostics = buildCameraDiagnosticFailure(code, env, err);
+      setDiagnosticCode(code);
+      setDiagnostics(failureDiagnostics);
+      setFaceCondition(null);
+      setStatusDetail(CAMERA_DIAGNOSTIC_MESSAGES[code]);
+
+      if (code === 'PERMISSION_DENIED') {
         setInternalStatus('denied');
-        setStatusDetail(
-          'Camera permission was denied. Check your browser camera permissions and try again. Denial is never treated as misconduct.',
-        );
         sendCameraEvent(targetAttemptId, 'CAMERA_PERMISSION_DENIED', {
-          reason: 'Browser camera permission denied by user.',
+          reason: 'Camera access was denied by browser or operating system.',
         });
       } else {
         setInternalStatus('unavailable');
-        setStatusDetail('No working camera device is available on this system.');
       }
       return;
     }
@@ -312,18 +336,23 @@ export function useCameraIntegrityMonitor({
     let detector: FaceDetectorInstance;
     try {
       detector = await detectorFactory();
-    } catch {
+    } catch (detectorErr) {
       for (const track of acquiredStream.getTracks()) {
         track.stop();
       }
       if (!isMountedRef.current || sessionSeq !== sessionSeqRef.current) {
         return;
       }
+      const env = await probeCameraEnvironment();
+      if (!isMountedRef.current || sessionSeq !== sessionSeqRef.current) {
+        return;
+      }
+      const code: CameraDiagnosticCode = 'DETECTOR_INITIALIZATION_FAILED';
       setInternalStatus('unavailable');
+      setDiagnosticCode(code);
+      setDiagnostics(buildCameraDiagnosticFailure(code, env, detectorErr));
       setFaceCondition(null);
-      setStatusDetail(
-        'Local face detection could not initialize in this browser. Screen monitoring remains active.',
-      );
+      setStatusDetail(CAMERA_DIAGNOSTIC_MESSAGES[code]);
       return;
     }
 
@@ -345,6 +374,8 @@ export function useCameraIntegrityMonitor({
       sessionSeqRef.current += 1;
       teardownMediaResources();
       setInternalStatus('disconnected');
+      setDiagnosticCode(null);
+      setDiagnostics(null);
       setFaceCondition(null);
       setStatusDetail('Camera disconnected during the attempt. No images were uploaded.');
       if (activeRef.current) {
@@ -370,6 +401,8 @@ export function useCameraIntegrityMonitor({
     }
 
     setInternalStatus('active');
+    setDiagnosticCode(null);
+    setDiagnostics(null);
     setHasActivatedInSession(true);
     setStatusDetail('Processing frames locally in your browser. Zero images are uploaded or stored.');
 
@@ -383,9 +416,15 @@ export function useCameraIntegrityMonitor({
 
   const effectiveStatus: CameraMonitorStatus =
     !active || (!preflightOnly && !attemptId) ? 'off' : internalStatus;
+  const effectiveDiagnosticCode: CameraDiagnosticCode | null =
+    effectiveStatus === 'denied' || effectiveStatus === 'unavailable' ? diagnosticCode : null;
+  const effectiveDiagnostics: CameraDiagnosticsInfo | null =
+    effectiveDiagnosticCode !== null ? diagnostics : null;
 
   return {
     status: effectiveStatus,
+    diagnosticCode: effectiveDiagnosticCode,
+    diagnostics: effectiveDiagnostics,
     faceCondition: effectiveStatus === 'active' ? faceCondition : null,
     statusDetail: effectiveStatus === 'off' && !active ? null : statusDetail,
     hasActivatedInSession,

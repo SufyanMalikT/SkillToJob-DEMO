@@ -12,6 +12,10 @@ import type {
   AssessmentAttempt,
   CandidateAssessmentDetail,
 } from '../types';
+import {
+  CAMERA_DIAGNOSTIC_MESSAGES,
+  sanitizeDiagnosticErrorMessage,
+} from '../integrity/cameraDiagnostics';
 
 vi.mock('@mediapipe/tasks-vision', () => ({
   FilesetResolver: {
@@ -54,6 +58,87 @@ function createMockMediaStream() {
   } as unknown as MediaStream;
 
   return { stream, videoTrack };
+}
+
+interface EnvRestoreHandle {
+  restore: () => void;
+}
+
+function stubWindowTop(value: Window): EnvRestoreHandle {
+  const original = Object.getOwnPropertyDescriptor(window, 'top');
+  Object.defineProperty(window, 'top', {
+    configurable: true,
+    get: () => value,
+  });
+  return {
+    restore: () => {
+      if (original) {
+        Object.defineProperty(window, 'top', original);
+      }
+    },
+  };
+}
+
+function stubPermissionsApi(
+  value: { query: (desc: PermissionDescriptor) => Promise<{ state: PermissionState }> } | undefined,
+): EnvRestoreHandle {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'permissions');
+  if (value === undefined) {
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: undefined,
+    });
+  } else {
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value,
+    });
+  }
+  return {
+    restore: () => {
+      if (original) {
+        Object.defineProperty(navigator, 'permissions', original);
+      } else {
+        delete (navigator as unknown as { permissions?: unknown }).permissions;
+      }
+    },
+  };
+}
+
+function stubPermissionsPolicy(
+  value: { allowsFeature: (feature: string) => boolean } | undefined,
+): EnvRestoreHandle {
+  const original = Object.getOwnPropertyDescriptor(document, 'permissionsPolicy');
+  Object.defineProperty(document, 'permissionsPolicy', {
+    configurable: true,
+    value,
+  });
+  return {
+    restore: () => {
+      if (original) {
+        Object.defineProperty(document, 'permissionsPolicy', original);
+      } else {
+        delete (document as unknown as { permissionsPolicy?: unknown }).permissionsPolicy;
+      }
+    },
+  };
+}
+
+function stubSecureContext(value: boolean): EnvRestoreHandle {
+  const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+  Object.defineProperty(window, 'isSecureContext', {
+    configurable: true,
+    get: () => value,
+  });
+  return {
+    restore: () => {
+      if (original) {
+        Object.defineProperty(window, 'isSecureContext', original);
+      } else {
+        delete (window as unknown as { isSecureContext?: unknown }).isSecureContext;
+      }
+    },
+  };
 }
 
 describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
@@ -235,57 +320,88 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
     winRemoveSpy.mockRestore();
   });
 
-  it('handles camera permission denial and unavailable camera without pretending camera monitoring is active', async () => {
-    const deniedError = new DOMException('Permission denied', 'NotAllowedError');
-    const getUserMediaMock = vi.fn().mockRejectedValueOnce(deniedError);
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia: getUserMediaMock },
+  it('handles top-level browser permission denial and detector failure without pretending camera monitoring is active', async () => {
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'denied' }),
     });
+    const policyRestore = stubPermissionsPolicy({
+      allowsFeature: vi.fn().mockReturnValue(true),
+    });
+    const secureRestore = stubSecureContext(true);
 
-    const { result, rerender } = renderHook(
-      ({ active }) =>
+    try {
+      const deniedError = new DOMException('Permission denied', 'NotAllowedError');
+      const getUserMediaMock = vi.fn().mockRejectedValueOnce(deniedError);
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: getUserMediaMock },
+      });
+
+      const { result, rerender } = renderHook(
+        ({ active }) =>
+          useCameraIntegrityMonitor({
+            attemptId: 'attempt-1',
+            active,
+            detectorFactory: vi.fn(),
+          }),
+        { initialProps: { active: true } },
+      );
+
+      expect(result.current.status).toBe('off');
+      expect(result.current.diagnosticCode).toBeNull();
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('denied');
+      expect(result.current.diagnosticCode).toBe('PERMISSION_DENIED');
+      expect(result.current.diagnostics).toMatchObject({
+        code: 'PERMISSION_DENIED',
+        errorName: 'NotAllowedError',
+        isSecureContext: true,
+        isEmbedded: false,
+        cameraPolicyAllowed: true,
+        permissionQueryState: 'denied',
+      });
+      expect(result.current.statusDetail).toBe(CAMERA_DIAGNOSTIC_MESSAGES.PERMISSION_DENIED);
+      await waitFor(() => {
+        expect(getRecordedEvents().some((e) => e.event_type === 'CAMERA_PERMISSION_DENIED')).toBe(
+          true,
+        );
+      });
+
+      // Detector initialization failure releases acquired stream tracks
+      const { stream, videoTrack } = createMockMediaStream();
+      getUserMediaMock.mockResolvedValueOnce(stream);
+
+      const { result: unavailableResult } = renderHook(() =>
         useCameraIntegrityMonitor({
           attemptId: 'attempt-1',
-          active,
-          detectorFactory: vi.fn(),
+          active: true,
+          detectorFactory: vi.fn().mockRejectedValue(new Error('No WASM support')),
         }),
-      { initialProps: { active: true } },
-    );
+      );
 
-    expect(result.current.status).toBe('off');
+      await act(async () => {
+        await unavailableResult.current.startCameraMonitoring();
+      });
 
-    await act(async () => {
-      await result.current.startCameraMonitoring();
-    });
+      expect(unavailableResult.current.status).toBe('unavailable');
+      expect(unavailableResult.current.diagnosticCode).toBe('DETECTOR_INITIALIZATION_FAILED');
+      expect(unavailableResult.current.statusDetail).toBe(
+        CAMERA_DIAGNOSTIC_MESSAGES.DETECTOR_INITIALIZATION_FAILED,
+      );
+      expect(videoTrack.stop).toHaveBeenCalledTimes(1);
 
-    expect(result.current.status).toBe('denied');
-    expect(result.current.statusDetail).toMatch(/permission was denied/i);
-    await waitFor(() => {
-      expect(getRecordedEvents().some((e) => e.event_type === 'CAMERA_PERMISSION_DENIED')).toBe(true);
-    });
-
-    // Unavailable camera (e.g. detector initialization fails) releases acquired stream tracks
-    const { stream, videoTrack } = createMockMediaStream();
-    getUserMediaMock.mockResolvedValueOnce(stream);
-
-    const { result: unavailableResult } = renderHook(() =>
-      useCameraIntegrityMonitor({
-        attemptId: 'attempt-1',
-        active: true,
-        detectorFactory: vi.fn().mockRejectedValue(new Error('No WASM support')),
-      }),
-    );
-
-    await act(async () => {
-      await unavailableResult.current.startCameraMonitoring();
-    });
-
-    expect(unavailableResult.current.status).toBe('unavailable');
-    expect(videoTrack.stop).toHaveBeenCalledTimes(1);
-
-    rerender({ active: false });
-    expect(result.current.status).toBe('off');
+      rerender({ active: false });
+      expect(result.current.status).toBe('off');
+      expect(result.current.diagnosticCode).toBeNull();
+    } finally {
+      permRestore.restore();
+      policyRestore.restore();
+      secureRestore.restore();
+    }
   });
 
   it('enforces consecutive sample thresholds, deduplicates repeated face conditions, handles disconnect, and cleans up stream tracks', async () => {
@@ -648,11 +764,15 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
 
   it('allows starting and completing an OPTIONAL assessment even when camera permission is denied', async () => {
     const user = userEvent.setup();
-    const deniedError = new DOMException('Permission denied', 'NotAllowedError');
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia: vi.fn().mockRejectedValue(deniedError) },
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'denied' }),
     });
+    try {
+      const deniedError = new DOMException('Permission denied', 'NotAllowedError');
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: vi.fn().mockRejectedValue(deniedError) },
+      });
 
     const optionalAttempt = makeAttempt('attempt-opt', 'assess-opt', 'OPTIONAL');
 
@@ -744,21 +864,28 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
     await user.click(screen.getByRole('button', { name: 'Submit Assessment' }));
     await user.click(screen.getByRole('button', { name: 'Confirm Submission' }));
     expect(await screen.findByText('Assessment submitted successfully')).toBeInTheDocument();
+    } finally {
+      permRestore.restore();
+    }
   });
 
   it('discloses REQUIRED camera policy, blocks start on denial, supports retry, and sends camera_ready=true', async () => {
     const user = userEvent.setup();
-    const { stream } = createMockMediaStream();
-    const deniedError = new DOMException('Permission denied', 'NotAllowedError');
-    const getUserMediaMock = vi
-      .fn()
-      .mockRejectedValueOnce(deniedError)
-      .mockResolvedValue(stream);
-
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia: getUserMediaMock },
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'denied' }),
     });
+    try {
+      const { stream } = createMockMediaStream();
+      const deniedError = new DOMException('Permission denied', 'NotAllowedError');
+      const getUserMediaMock = vi
+        .fn()
+        .mockRejectedValueOnce(deniedError)
+        .mockResolvedValue(stream);
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: getUserMediaMock },
+      });
 
     vi.stubGlobal(
       'FaceDetector',
@@ -824,7 +951,10 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
     // First attempt: user denies permission
     await user.click(screen.getByRole('button', { name: 'Enable Camera Monitoring' }));
     expect(await screen.findByText('Permission Denied')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/denial is never treated as misconduct/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      CAMERA_DIAGNOSTIC_MESSAGES.PERMISSION_DENIED,
+    );
+    expect(screen.getByText(/denial is never treated as misconduct/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
 
     // Retry permission: user grants permission
@@ -842,6 +972,9 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
     // Navigates into active attempt with camera monitoring automatically active
     expect(await screen.findByText('Camera Active')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'HTTP Status Selection' })).toBeInTheDocument();
+    } finally {
+      permRestore.restore();
+    }
   });
 
   it('reports camera hardware or detector initialization failure honestly without unlocking start', async () => {
@@ -874,9 +1007,9 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Enable Camera Monitoring' }));
 
-    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Detection Unavailable')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(
-      /Local face detection could not initialize/i,
+      CAMERA_DIAGNOSTIC_MESSAGES.DETECTOR_INITIALIZATION_FAILED,
     );
     expect(videoTrack.stop).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
@@ -1077,5 +1210,394 @@ describe('Phase 2 — Assessment Camera Policy Enforcement (Frontend)', () => {
     await user.click(screen.getByRole('button', { name: 'Submit Assessment' }));
     await user.click(screen.getByRole('button', { name: 'Confirm Submission' }));
     expect(await screen.findByText('Assessment submitted successfully')).toBeInTheDocument();
+  });
+});
+
+describe('Camera Permission Diagnostics & Embedded Preview Compatibility', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  const requiredAssessmentDetail: CandidateAssessmentDetail = {
+    id: 'assess-req',
+    title: 'Required Camera Assessment',
+    slug: 'required-camera-assessment',
+    description: 'Requires active camera monitoring before starting.',
+    instructions: 'Complete all tasks.',
+    skills: [{ id: 'skill-1', name: 'Python', category: 'Backend' }],
+    difficulty: 'INTERMEDIATE',
+    duration_minutes: 45,
+    max_attempts: 3,
+    passing_score: 75,
+    camera_policy: 'REQUIRED',
+    status: 'PUBLISHED',
+    task_count: 1,
+    attempts_used: 0,
+    active_attempt_id: null,
+    published_at: '2026-12-07T00:00:00Z',
+  };
+
+  function getRecordedEvents() {
+    return fetchMock.mock.calls
+      .filter(([url]) => String(url).includes('/integrity-events/'))
+      .map(([, init]) => JSON.parse(String(init?.body)) as { event_type: string });
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        id: 'evt-1',
+        attempt_id: 'attempt-1',
+        category: 'CAMERA',
+        event_type: 'CAMERA_PERMISSION_DENIED',
+        recorded_at: new Date().toISOString(),
+        metadata: {},
+        trust_level: 'CLIENT_OBSERVATION',
+      }, 201),
+    );
+    setTokens({ access: 'valid-access', refresh: 'valid-refresh' });
+    setDocumentVisibility('visible');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setDocumentVisibility('visible');
+  });
+
+  it('classifies NotAllowedError inside an embedded iframe with disallowed camera policy as IFRAME_POLICY_BLOCKED and provides separate-tab guidance', async () => {
+    const topRestore = stubWindowTop({} as Window);
+    const policyRestore = stubPermissionsPolicy({
+      allowsFeature: vi.fn((feature: string) => feature !== 'camera'),
+    });
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'granted' }),
+    });
+    const secureRestore = stubSecureContext(true);
+
+    try {
+      const err = new DOMException('Permission denied', 'NotAllowedError');
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: vi.fn().mockRejectedValue(err) },
+      });
+
+      const { result } = renderHook(() =>
+        useCameraIntegrityMonitor({
+          attemptId: 'attempt-1',
+          active: true,
+          detectorFactory: vi.fn(),
+        }),
+      );
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('unavailable');
+      expect(result.current.diagnosticCode).toBe('IFRAME_POLICY_BLOCKED');
+      expect(result.current.statusDetail).toBe(CAMERA_DIAGNOSTIC_MESSAGES.IFRAME_POLICY_BLOCKED);
+      expect(result.current.diagnostics).toMatchObject({
+        code: 'IFRAME_POLICY_BLOCKED',
+        errorName: 'NotAllowedError',
+        sanitizedMessage: 'Permission denied',
+        isSecureContext: true,
+        isEmbedded: true,
+        cameraPolicyAllowed: false,
+        permissionQueryState: 'granted',
+      });
+      // Must NOT falsely record candidate permission denial telemetry
+      expect(getRecordedEvents()).toHaveLength(0);
+
+      // Verify REQUIRED preflight UI shows Blocked in Preview, separate tab link, and keeps Start Assessment disabled
+      fetchMock.mockImplementation(async (input) => {
+        if (String(input).endsWith('/v1/assessments/assess-req/')) {
+          return jsonResponse(requiredAssessmentDetail);
+        }
+        return jsonResponse({ detail: 'Unhandled' }, 500);
+      });
+
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/assessments/assess-req']}>
+          <Routes>
+            <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Enable Camera Monitoring' }));
+
+      expect(await screen.findByText('Blocked in Preview')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent(
+        CAMERA_DIAGNOSTIC_MESSAGES.IFRAME_POLICY_BLOCKED,
+      );
+      expect(screen.queryByText('Permission Denied')).not.toBeInTheDocument();
+      const newTabLink = screen.getByRole('link', { name: 'Open in New Tab' });
+      expect(newTabLink).toHaveAttribute('target', '_blank');
+      expect(newTabLink).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
+    } finally {
+      topRestore.restore();
+      policyRestore.restore();
+      permRestore.restore();
+      secureRestore.restore();
+    }
+  });
+
+  it('does not claim candidate denied permission when NotAllowedError occurs without sufficient causal evidence', async () => {
+    const policyRestore = stubPermissionsPolicy({
+      allowsFeature: vi.fn().mockReturnValue(true),
+    });
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'granted' }),
+    });
+    const secureRestore = stubSecureContext(true);
+
+    try {
+      const err = new DOMException('Permission denied', 'NotAllowedError');
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: vi.fn().mockRejectedValue(err) },
+      });
+
+      const { result } = renderHook(() =>
+        useCameraIntegrityMonitor({
+          attemptId: 'attempt-1',
+          active: true,
+          detectorFactory: vi.fn(),
+        }),
+      );
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('unavailable');
+      expect(result.current.diagnosticCode).toBe('CAMERA_INITIALIZATION_FAILED');
+      expect(result.current.statusDetail).toBe(
+        CAMERA_DIAGNOSTIC_MESSAGES.CAMERA_INITIALIZATION_FAILED,
+      );
+      expect(result.current.statusDetail).not.toMatch(/denied/i);
+      expect(getRecordedEvents()).toHaveLength(0);
+    } finally {
+      policyRestore.restore();
+      permRestore.restore();
+      secureRestore.restore();
+    }
+  });
+
+  it('classifies NotReadableError as CAMERA_BUSY and NotFoundError as CAMERA_UNAVAILABLE', async () => {
+    const policyRestore = stubPermissionsPolicy({
+      allowsFeature: vi.fn().mockReturnValue(true),
+    });
+    const permRestore = stubPermissionsApi({
+      query: vi.fn().mockResolvedValue({ state: 'granted' }),
+    });
+
+    try {
+      const getUserMediaMock = vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException('Could not start video source', 'NotReadableError'))
+        .mockRejectedValueOnce(new DOMException('Requested device not found', 'NotFoundError'));
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: getUserMediaMock },
+      });
+
+      const { result } = renderHook(() =>
+        useCameraIntegrityMonitor({
+          attemptId: 'attempt-1',
+          active: true,
+          detectorFactory: vi.fn(),
+        }),
+      );
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('unavailable');
+      expect(result.current.diagnosticCode).toBe('CAMERA_BUSY');
+      expect(result.current.statusDetail).toBe(CAMERA_DIAGNOSTIC_MESSAGES.CAMERA_BUSY);
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('unavailable');
+      expect(result.current.diagnosticCode).toBe('CAMERA_UNAVAILABLE');
+      expect(result.current.statusDetail).toBe(CAMERA_DIAGNOSTIC_MESSAGES.CAMERA_UNAVAILABLE);
+    } finally {
+      policyRestore.restore();
+      permRestore.restore();
+    }
+  });
+
+  it('handles unsupported Permissions API and unsupported Permissions Policy API gracefully on both failure and success', async () => {
+    const topRestore = stubWindowTop({} as Window);
+    const policyRestore = stubPermissionsPolicy(undefined);
+    const permRestore = stubPermissionsApi(undefined);
+
+    try {
+      const { stream, videoTrack } = createMockMediaStream();
+      const getUserMediaMock = vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'))
+        .mockResolvedValueOnce(stream);
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: getUserMediaMock },
+      });
+
+      const fakeDetector: FaceDetectorInstance = {
+        backend: 'native',
+        detect: vi.fn(async () => ({ faceCount: 1, confidence: null, backend: 'native' as const })),
+        close: vi.fn(),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useCameraIntegrityMonitor({
+          attemptId: 'attempt-1',
+          active: true,
+          detectorFactory: async () => fakeDetector,
+        }),
+      );
+
+      // Without Permissions API or Permissions Policy API, NotAllowedError falls back safely without blaming candidate
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('unavailable');
+      expect(result.current.diagnosticCode).toBe('CAMERA_INITIALIZATION_FAILED');
+      expect(result.current.diagnostics).toMatchObject({
+        isEmbedded: true,
+        cameraPolicyAllowed: null,
+        permissionQueryState: 'unsupported',
+      });
+
+      // Retry succeeds -> clears diagnostics, activates camera, and cleans up track on unmount
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(result.current.status).toBe('active');
+      expect(result.current.diagnosticCode).toBeNull();
+      expect(result.current.diagnostics).toBeNull();
+
+      unmount();
+      expect(videoTrack.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      topRestore.restore();
+      policyRestore.restore();
+      permRestore.restore();
+    }
+  });
+
+  it('treats permission query state as diagnostic hint only and still attempts getUserMedia', async () => {
+    const queryMock = vi.fn().mockResolvedValue({ state: 'granted' });
+    const permRestore = stubPermissionsApi({ query: queryMock });
+
+    try {
+      const { stream } = createMockMediaStream();
+      const getUserMediaMock = vi.fn().mockResolvedValue(stream);
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: getUserMediaMock },
+      });
+      const fakeDetector: FaceDetectorInstance = {
+        backend: 'native',
+        detect: vi.fn(async () => ({ faceCount: 1, confidence: null, backend: 'native' as const })),
+        close: vi.fn(),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useCameraIntegrityMonitor({
+          attemptId: 'attempt-1',
+          active: true,
+          detectorFactory: async () => fakeDetector,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.startCameraMonitoring();
+      });
+
+      expect(getUserMediaMock).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe('active');
+      expect(result.current.diagnosticCode).toBeNull();
+      unmount();
+    } finally {
+      permRestore.restore();
+    }
+  });
+
+  it('keeps REQUIRED assessment start blocked across CAMERA_BUSY, CAMERA_UNAVAILABLE, and CAMERA_INITIALIZATION_FAILED until camera is active', async () => {
+    const user = userEvent.setup();
+    const { stream, videoTrack } = createMockMediaStream();
+    const getUserMediaMock = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException('Device busy', 'NotReadableError'))
+      .mockRejectedValueOnce(new DOMException('Missing camera', 'NotFoundError'))
+      .mockResolvedValueOnce(stream);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock },
+    });
+    vi.stubGlobal(
+      'FaceDetector',
+      class {
+        async detect() {
+          return [{ boundingBox: {} }];
+        }
+      },
+    );
+
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/v1/assessments/assess-req/')) {
+        return jsonResponse(requiredAssessmentDetail);
+      }
+      return jsonResponse({ detail: 'Unhandled' }, 500);
+    });
+
+    const view = render(
+      <MemoryRouter initialEntries={['/assessments/assess-req']}>
+        <Routes>
+          <Route path="/assessments/:id" element={<AssessmentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Enable Camera Monitoring' }));
+    expect(await screen.findByText('Camera Busy')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(CAMERA_DIAGNOSTIC_MESSAGES.CAMERA_BUSY);
+    expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Retry Camera Check' }));
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      CAMERA_DIAGNOSTIC_MESSAGES.CAMERA_UNAVAILABLE,
+    );
+    expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Retry Camera Check' }));
+    expect(await screen.findByText('Camera Ready')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Assessment' })).toBeEnabled();
+
+    view.unmount();
+    expect(videoTrack.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('sanitizes diagnostic error messages to strip sensitive tokens, data URLs, and long device identifiers', () => {
+    expect(
+      sanitizeDiagnosticErrorMessage(
+        new Error(
+          'Failed for device 8f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c at https://example.com/cam data:image/png;base64,AAA',
+        ),
+      ),
+    ).toBe('Failed for device [redacted-id] at [redacted-url] [redacted-data]');
   });
 });

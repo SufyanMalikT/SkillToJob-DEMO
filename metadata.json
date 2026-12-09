@@ -1,0 +1,5 @@
+{
+  "name": "Global Skill-To-Job OS",
+  "description": "Global Skill-To-Job OS (Talent Passport) — Prove your practical abilities through verifiable tasks and build a trusted Skill Passport.",
+  "requestFramePermissions": ["camera"]
+}

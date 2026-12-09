@@ -1,12 +1,18 @@
 import type { RefObject } from 'react';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
+import { buttonClassNames } from '../../../components/ui/buttonStyles';
 import { Card } from '../../../components/ui/Card';
 import type {
+  CameraDiagnosticCode,
   CameraMonitorStatus,
   FacePresenceCondition,
 } from '../hooks/useCameraIntegrityMonitor';
 import type { ScreenMonitoringSummary } from '../hooks/useScreenIntegrityMonitor';
+import {
+  getCameraActionLabel,
+  getCameraBadgePresentation,
+} from '../integrity/cameraDiagnostics';
 import type { CameraPolicy } from '../types';
 
 interface IntegrityMonitorPanelProps {
@@ -14,24 +20,13 @@ interface IntegrityMonitorPanelProps {
   cameraPolicy?: CameraPolicy;
   screenMonitor: ScreenMonitoringSummary;
   cameraStatus: CameraMonitorStatus;
+  cameraDiagnosticCode?: CameraDiagnosticCode | null;
   cameraFaceCondition: FacePresenceCondition;
   cameraStatusDetail: string | null;
   cameraVideoRef: RefObject<HTMLVideoElement | null>;
   onStartCamera: () => Promise<void>;
   onStopCamera: () => void;
 }
-
-const cameraBadgeConfig: Record<
-  CameraMonitorStatus,
-  { label: string; variant: 'neutral' | 'accent' | 'evidence' | 'self-reported' | 'danger' }
-> = {
-  off: { label: 'Off (Optional)', variant: 'neutral' },
-  requesting: { label: 'Requesting Permission', variant: 'accent' },
-  active: { label: 'Camera Active', variant: 'evidence' },
-  denied: { label: 'Permission Denied', variant: 'self-reported' },
-  unavailable: { label: 'Unavailable', variant: 'neutral' },
-  disconnected: { label: 'Disconnected', variant: 'danger' },
-};
 
 function describeFaceCondition(condition: FacePresenceCondition): string {
   if (condition === 'ONE') {
@@ -51,6 +46,7 @@ export function IntegrityMonitorPanel({
   cameraPolicy = 'OPTIONAL',
   screenMonitor,
   cameraStatus,
+  cameraDiagnosticCode = null,
   cameraFaceCondition,
   cameraStatusDetail,
   cameraVideoRef,
@@ -58,19 +54,13 @@ export function IntegrityMonitorPanel({
   onStopCamera,
 }: IntegrityMonitorPanelProps) {
   const isRequired = cameraPolicy === 'REQUIRED';
-  const cameraBadge =
-    isRequired && cameraStatus === 'off'
-      ? { label: 'Required', variant: 'self-reported' as const }
-      : cameraBadgeConfig[cameraStatus];
+  const cameraBadge = getCameraBadgePresentation(cameraStatus, cameraDiagnosticCode, {
+    context: 'panel',
+    isRequired,
+  });
 
-  const actionLabel =
-    cameraStatus === 'requesting'
-      ? 'Requesting Camera...'
-      : cameraStatus === 'disconnected'
-        ? 'Reconnect Camera'
-        : cameraStatus === 'denied' || cameraStatus === 'unavailable'
-          ? 'Retry Camera Permission'
-          : 'Enable Camera Monitoring';
+  const actionLabel = getCameraActionLabel(cameraStatus, cameraDiagnosticCode);
+  const newTabHref = typeof window !== 'undefined' ? window.location.href : undefined;
 
   return (
     <Card className="p-4" aria-label="Assessment integrity monitoring">
@@ -163,15 +153,29 @@ export function IntegrityMonitorPanel({
                     Stop Camera Monitoring
                   </Button>
                 )
-              ) : cameraStatus === 'unavailable' && !isRequired ? null : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={cameraStatus === 'requesting'}
-                  onClick={() => void onStartCamera()}
-                >
-                  {actionLabel}
-                </Button>
+              ) : cameraStatus === 'unavailable' &&
+                !isRequired &&
+                cameraDiagnosticCode === 'CAMERA_UNAVAILABLE' ? null : (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={cameraStatus === 'requesting'}
+                    onClick={() => void onStartCamera()}
+                  >
+                    {actionLabel}
+                  </Button>
+                  {cameraDiagnosticCode === 'IFRAME_POLICY_BLOCKED' && newTabHref && (
+                    <a
+                      href={newTabHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={buttonClassNames({ variant: 'primary', size: 'sm' })}
+                    >
+                      Open in New Tab
+                    </a>
+                  )}
+                </>
               )}
             </div>
           )}

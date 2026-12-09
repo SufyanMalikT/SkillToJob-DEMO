@@ -26,6 +26,10 @@ import { IntegrityMonitorPanel } from '../components/IntegrityMonitorPanel';
 import { SubmissionSummaryCard } from '../components/SubmissionSummaryCard';
 import { useCameraIntegrityMonitor } from '../hooks/useCameraIntegrityMonitor';
 import { useScreenIntegrityMonitor } from '../hooks/useScreenIntegrityMonitor';
+import {
+  getCameraActionLabel,
+  getCameraBadgePresentation,
+} from '../integrity/cameraDiagnostics';
 import type {
   AssessmentAttempt,
   AssessmentSubmission,
@@ -873,6 +877,7 @@ export function AssessmentAttemptPage() {
               cameraPolicy={resolvedCameraPolicy}
               screenMonitor={screenMonitor}
               cameraStatus={cameraMonitor.status}
+              cameraDiagnosticCode={cameraMonitor.diagnosticCode}
               cameraFaceCondition={cameraMonitor.faceCondition}
               cameraStatusDetail={cameraMonitor.statusDetail}
               cameraVideoRef={cameraMonitor.videoRef}
@@ -883,85 +888,84 @@ export function AssessmentAttemptPage() {
 
           <section className="lg:col-span-8">
             {isCameraGateBlocking ? (
-              <Card className="p-6 sm:p-7" aria-label="Camera monitoring required gate">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
-                  <div>
-                    <p className="font-mono text-xs font-semibold tracking-wider text-accent-primary uppercase">
-                      Pre-Access Check
+              (() => {
+                const gateBadge = getCameraBadgePresentation(
+                  cameraMonitor.status,
+                  cameraMonitor.diagnosticCode,
+                  { context: 'gate', isRequired: isCameraRequired },
+                );
+                const gateActionLabel = getCameraActionLabel(
+                  cameraMonitor.status,
+                  cameraMonitor.diagnosticCode,
+                );
+                const newTabHref =
+                  typeof window !== 'undefined' ? window.location.href : undefined;
+
+                return (
+                  <Card className="p-6 sm:p-7" aria-label="Camera monitoring required gate">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
+                      <div>
+                        <p className="font-mono text-xs font-semibold tracking-wider text-accent-primary uppercase">
+                          Pre-Access Check
+                        </p>
+                        <h2 className="mt-1 text-xl font-semibold text-ink-primary">
+                          Camera Monitoring Required to Continue
+                        </h2>
+                      </div>
+                      <Badge variant={gateBadge.variant}>{gateBadge.label}</Badge>
+                    </div>
+
+                    <p className="mt-4 max-w-prose text-sm leading-relaxed text-ink-secondary">
+                      This assessment enforces required browser-side camera face detection. Enable
+                      camera monitoring before viewing or answering tasks. Frames are processed
+                      locally to detect zero, one, or multiple faces, and no images, video, or
+                      biometric identity data are uploaded or stored.
                     </p>
-                    <h2 className="mt-1 text-xl font-semibold text-ink-primary">
-                      Camera Monitoring Required to Continue
-                    </h2>
-                  </div>
-                  <Badge
-                    variant={
-                      cameraMonitor.status === 'requesting'
-                        ? 'accent'
-                        : cameraMonitor.status === 'denied'
-                          ? 'self-reported'
-                          : cameraMonitor.status === 'unavailable' ||
-                              cameraMonitor.status === 'disconnected'
-                            ? 'danger'
-                            : 'self-reported'
-                    }
-                  >
-                    {cameraMonitor.status === 'requesting'
-                      ? 'Requesting Permission'
-                      : cameraMonitor.status === 'denied'
-                        ? 'Permission Denied'
-                        : cameraMonitor.status === 'unavailable'
-                          ? 'Unavailable'
-                          : cameraMonitor.status === 'disconnected'
-                            ? 'Disconnected'
-                            : 'Camera Required'}
-                  </Badge>
-                </div>
 
-                <p className="mt-4 max-w-prose text-sm leading-relaxed text-ink-secondary">
-                  This assessment enforces required browser-side camera face detection. Enable camera
-                  monitoring before viewing or answering tasks. Frames are processed locally to
-                  detect zero, one, or multiple faces, and no images, video, or biometric identity
-                  data are uploaded or stored.
-                </p>
-
-                {cameraMonitor.statusDetail && (
-                  <p
-                    role={
-                      cameraMonitor.status === 'denied' ||
-                      cameraMonitor.status === 'unavailable' ||
-                      cameraMonitor.status === 'disconnected'
-                        ? 'status'
-                        : undefined
-                    }
-                    className="mt-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle px-3.5 py-2.5 text-xs leading-relaxed text-ink-primary"
-                  >
-                    {cameraMonitor.statusDetail}
-                  </p>
-                )}
-
-                <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={cameraMonitor.status === 'requesting'}
-                    onClick={() => void cameraMonitor.startCameraMonitoring()}
-                  >
-                    {cameraMonitor.status === 'requesting'
-                      ? 'Requesting Camera...'
-                      : cameraMonitor.status === 'denied' ||
+                    {cameraMonitor.statusDetail && (
+                      <p
+                        role={
+                          cameraMonitor.status === 'denied' ||
                           cameraMonitor.status === 'unavailable' ||
                           cameraMonitor.status === 'disconnected'
-                        ? 'Retry Camera Permission'
-                        : 'Enable Camera Monitoring'}
-                  </Button>
-                  <Link
-                    to={assessmentId ? `/assessments/${assessmentId}` : '/assessments'}
-                    className={buttonClassNames({ variant: 'secondary' })}
-                  >
-                    Back to Assessment Details
-                  </Link>
-                </div>
-              </Card>
+                            ? 'status'
+                            : undefined
+                        }
+                        className="mt-3 rounded-[var(--radius-control)] border border-line-subtle bg-subtle px-3.5 py-2.5 text-xs leading-relaxed text-ink-primary"
+                      >
+                        {cameraMonitor.statusDetail}
+                      </p>
+                    )}
+
+                    <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={cameraMonitor.status === 'requesting'}
+                        onClick={() => void cameraMonitor.startCameraMonitoring()}
+                      >
+                        {gateActionLabel}
+                      </Button>
+                      {cameraMonitor.diagnosticCode === 'IFRAME_POLICY_BLOCKED' && newTabHref && (
+                        <a
+                          href={newTabHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={buttonClassNames({ variant: 'secondary' })}
+                        >
+                          Open in New Tab
+                        </a>
+                      )}
+                      <Link
+                        to={assessmentId ? `/assessments/${assessmentId}` : '/assessments'}
+                        className={buttonClassNames({ variant: 'secondary' })}
+                      >
+                        Back to Assessment Details
+                      </Link>
+                    </div>
+                  </Card>
+                );
+              })()
             ) : activeTask ? (
               <Card className="p-5 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
