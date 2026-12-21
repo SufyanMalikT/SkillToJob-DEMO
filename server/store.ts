@@ -1218,13 +1218,13 @@ export function findUserByEmail(email: string): UserRecord | undefined {
 
 export function shouldSeedDemoData(env: NodeJS.ProcessEnv = process.env): boolean {
   const nodeEnv = env.NODE_ENV === undefined ? 'development' : env.NODE_ENV.trim();
+  if (nodeEnv === 'production') {
+    return env.SEED_DEMO_DATA?.trim().toLowerCase() === 'true';
+  }
   if (nodeEnv !== 'development' && nodeEnv !== 'test') {
     return false;
   }
-  if (env.SEED_DEMO_DATA === 'false') {
-    return false;
-  }
-  return true;
+  return env.SEED_DEMO_DATA?.trim().toLowerCase() !== 'false';
 }
 
 /**

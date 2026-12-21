@@ -320,6 +320,90 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
     winRemoveSpy.mockRestore();
   });
 
+  it('uses keepalive on integrity POSTs, preserves Authorization, logs safe dev diagnostics on failure, and distinguishes detected vs recorded counts', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let shouldFail = true;
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/integrity-events/')) {
+        if (shouldFail) {
+          return jsonResponse({ detail: 'Rate limit exceeded.' }, 429);
+        }
+        return jsonResponse({
+          id: 'evt-ok',
+          attempt_id: 'attempt-1',
+          category: 'BROWSER',
+          event_type: 'TAB_HIDDEN',
+          recorded_at: new Date().toISOString(),
+          metadata: {},
+          trust_level: 'CLIENT_OBSERVATION',
+        }, 201);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    try {
+      const { result } = renderHook(() =>
+        useScreenIntegrityMonitor({ attemptId: 'attempt-1', active: true, coalesceWindowMs: 0 }),
+      );
+
+      // Failed submission: detected increments, recorded stays 0, failed increments, safe warn emitted
+      act(() => {
+        setDocumentVisibility('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      await waitFor(() => {
+        expect(result.current.failedCount).toBe(1);
+      });
+      expect(result.current.interruptionCount).toBe(1);
+      expect(result.current.detectedCount).toBe(1);
+      expect(result.current.recordedCount).toBe(0);
+
+      // Verify keepalive and Authorization header were set without changing payload contract
+      const failedCall = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes('/integrity-events/'),
+      );
+      expect(failedCall).toBeDefined();
+      const requestInit = failedCall?.[1];
+      expect(requestInit?.keepalive).toBe(true);
+      const headers = new Headers(requestInit?.headers);
+      expect(headers.get('Authorization')).toBe('Bearer valid-access');
+
+      // Verify safe dev diagnostic without exposing tokens or secrets
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const loggedPayload = JSON.stringify(warnSpy.mock.calls[0]);
+      expect(loggedPayload).toContain('TAB_HIDDEN');
+      expect(loggedPayload).toContain('429');
+      expect(loggedPayload).not.toContain('valid-access');
+      expect(loggedPayload).not.toContain('Bearer');
+
+      // Recover on next interruption: recordedCount increments without breaking monitor
+      shouldFail = false;
+      act(() => {
+        setDocumentVisibility('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => {
+        expect(result.current.recordedCount).toBe(0);
+        expect(getRecordedEvents()).toHaveLength(2);
+      });
+
+      act(() => {
+        setDocumentVisibility('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => {
+        expect(result.current.recordedCount).toBe(1);
+      });
+      expect(result.current.detectedCount).toBe(2);
+      expect(result.current.failedCount).toBe(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('handles top-level browser permission denial and detector failure without pretending camera monitoring is active', async () => {
     const permRestore = stubPermissionsApi({
       query: vi.fn().mockResolvedValue({ state: 'denied' }),

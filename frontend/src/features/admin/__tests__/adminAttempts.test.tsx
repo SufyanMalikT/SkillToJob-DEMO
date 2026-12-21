@@ -1038,4 +1038,113 @@ describe('Admin Assessment Attempt Monitoring (/admin/attempts)', () => {
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(2);
     expect(within(timeline).getByText('8.0s')).toBeInTheDocument();
   });
+
+  it('8. clears stale detail and integrity state on close and fetches fresh events when reopening the same attempt', async () => {
+    const user = userEvent.setup();
+    let detailCalls = 0;
+    let integrityCalls = 0;
+
+    const liveAttempt: AdminAttemptSummaryItem = {
+      ...inProgressAttempt,
+      id: 'att-reopen',
+      integrity_event_count: 0,
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.includes('/v1/admin/assessments/')) return jsonResponse({ results: [] });
+      if (url.includes('/v1/admin/users/')) return jsonResponse({ results: [] });
+      if (url.endsWith('/v1/admin/attempts/att-reopen/integrity/')) {
+        integrityCalls += 1;
+        if (integrityCalls === 1) {
+          return jsonResponse(buildIntegrityResponse('att-reopen'));
+        }
+        return jsonResponse(
+          buildIntegrityResponse('att-reopen', {
+            event_counts: {
+              total: 2,
+              by_category: { BROWSER: 2, CAMERA: 0 },
+              by_type: { ...emptyByType(), TAB_HIDDEN: 1, TAB_VISIBLE: 1 },
+            },
+            events: [
+              {
+                id: 'ev-new-1',
+                attempt_id: 'att-reopen',
+                category: 'BROWSER',
+                event_type: 'TAB_HIDDEN',
+                recorded_at: '2026-12-08T10:02:00Z',
+                metadata: {},
+                trust_level: 'CLIENT_OBSERVATION',
+              },
+              {
+                id: 'ev-new-2',
+                attempt_id: 'att-reopen',
+                category: 'BROWSER',
+                event_type: 'TAB_VISIBLE',
+                recorded_at: '2026-12-08T10:02:06Z',
+                metadata: { duration_ms: 6000 },
+                trust_level: 'CLIENT_OBSERVATION',
+              },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/attempts/att-reopen/')) {
+        detailCalls += 1;
+        return jsonResponse({ ...unsubmittedAttemptDetail, id: 'att-reopen' });
+      }
+      if (url.includes('/v1/admin/attempts/')) {
+        return jsonResponse({
+          count: 1,
+          page: 1,
+          page_size: 20,
+          total_pages: 1,
+          next: null,
+          previous: null,
+          summary: { total: 1, in_progress: 1, submitted: 0, expired: 0 },
+          results: [liveAttempt],
+        });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAdminAttempts();
+    const table = await screen.findByRole('table');
+
+    // First open: no observations yet
+    await user.click(within(table).getByRole('button', { name: 'View Details' }));
+    const firstDialog = await screen.findByRole('dialog');
+    expect(
+      await within(firstDialog).findByText(
+        'No integrity observations were recorded for this attempt.',
+      ),
+    ).toBeInTheDocument();
+    expect(detailCalls).toBe(1);
+    expect(integrityCalls).toBe(1);
+
+    // Close modal via Close button
+    await user.click(within(firstDialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Reopen the SAME attempt: must fetch fresh detail & integrity data
+    await user.click(within(table).getByRole('button', { name: 'View Details' }));
+    const secondDialog = await screen.findByRole('dialog');
+    const timeline = await within(secondDialog).findByLabelText('Integrity event timeline');
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(timeline).getByText('TAB_HIDDEN')).toBeInTheDocument();
+    expect(within(timeline).getByText('6.0s')).toBeInTheDocument();
+    expect(detailCalls).toBe(2);
+    expect(integrityCalls).toBe(2);
+
+    // Close via Escape and verify no stale cache remains on third open
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(within(table).getByRole('button', { name: 'View Details' }));
+    await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(detailCalls).toBe(3);
+      expect(integrityCalls).toBe(3);
+    });
+  });
 });

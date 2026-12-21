@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
+import { AuthApiError } from '../../auth/authApi';
 import { recordAttemptIntegrityEvent } from '../assessmentsApi';
 import type { IntegrityEventMetadata, IntegrityEventType } from '../types';
 
 export interface ScreenMonitoringSummary {
   status: 'active' | 'inactive';
   interruptionCount: number;
+  detectedCount?: number;
+  recordedCount?: number;
+  failedCount?: number;
   lastEventType: IntegrityEventType | null;
 }
 
@@ -21,7 +25,9 @@ export function useScreenIntegrityMonitor({
   active,
   coalesceWindowMs = DEFAULT_COALESCE_WINDOW_MS,
 }: UseScreenIntegrityMonitorOptions): ScreenMonitoringSummary {
-  const [interruptionCount, setInterruptionCount] = useState(0);
+  const [detectedCount, setDetectedCount] = useState(0);
+  const [recordedCount, setRecordedCount] = useState(0);
+  const [failedCount, setFailedCount] = useState(0);
   const [lastEventType, setLastEventType] = useState<IntegrityEventType | null>(null);
 
   const isTabHiddenRef = useRef(false);
@@ -52,18 +58,36 @@ export function useScreenIntegrityMonitor({
       if (!listenerActive) {
         return;
       }
+      const isInterruptionEvent = eventType === 'TAB_HIDDEN' || eventType === 'WINDOW_BLUR';
       setLastEventType(eventType);
-      if (eventType === 'TAB_HIDDEN' || eventType === 'WINDOW_BLUR') {
-        setInterruptionCount((prev) => prev + 1);
+      if (isInterruptionEvent) {
+        setDetectedCount((prev) => prev + 1);
       }
 
       void recordAttemptIntegrityEvent(attemptId, {
         event_type: eventType,
         category: 'BROWSER',
         metadata,
-      }).catch(() => {
-        // Integrity telemetry is observational and must never interrupt saving or submission.
-      });
+      })
+        .then(() => {
+          if (listenerActive && isInterruptionEvent) {
+            setRecordedCount((prev) => prev + 1);
+          }
+        })
+        .catch((err: unknown) => {
+          if (listenerActive) {
+            setFailedCount((prev) => prev + 1);
+          }
+          if (import.meta.env.DEV) {
+            const status = err instanceof AuthApiError ? err.status : undefined;
+            console.warn('[integrity-monitor] Failed to record screen integrity event', {
+              eventType,
+              ...(status !== undefined ? { status } : {}),
+              reason: err instanceof Error ? err.message : 'Unknown error',
+            });
+          }
+          // Integrity telemetry is observational and must never interrupt saving or submission.
+        });
     };
 
     const handleVisibilityChange = () => {
@@ -75,9 +99,6 @@ export function useScreenIntegrityMonitor({
 
       if (hidden) {
         if (isTabHiddenRef.current) {
-          return;
-        }
-        if (now - lastTabEventAtRef.current < coalesceWindowMs && isTabHiddenRef.current) {
           return;
         }
         isTabHiddenRef.current = true;
@@ -153,7 +174,10 @@ export function useScreenIntegrityMonitor({
 
   return {
     status: active && Boolean(attemptId) ? 'active' : 'inactive',
-    interruptionCount,
+    interruptionCount: detectedCount,
+    detectedCount,
+    recordedCount,
+    failedCount,
     lastEventType,
   };
 }

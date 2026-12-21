@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
@@ -129,10 +129,15 @@ export function AdminAttemptsPage() {
 
   // Attempt detail modal state
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
+  const [detailOpenNonce, setDetailOpenNonce] = useState(0);
   const [detailRetryTick, setDetailRetryTick] = useState(0);
   const [integrityRetryTick, setIntegrityRetryTick] = useState(0);
-  const detailKey = selectedAttemptId ? `${selectedAttemptId}:${detailRetryTick}` : null;
-  const integrityKey = selectedAttemptId ? `${selectedAttemptId}:${integrityRetryTick}` : null;
+  const detailKey = selectedAttemptId
+    ? `${selectedAttemptId}:${detailOpenNonce}:${detailRetryTick}`
+    : null;
+  const integrityKey = selectedAttemptId
+    ? `${selectedAttemptId}:${detailOpenNonce}:${integrityRetryTick}`
+    : null;
   const [settledDetail, setSettledDetail] = useState<{
     key: string;
     data: AdminAttemptDetailResponse | null;
@@ -347,6 +352,25 @@ export function AdminAttemptsPage() {
     };
   }, [selectedAttemptId, integrityKey]);
 
+  const closeAttemptModal = useCallback(() => {
+    detailRequestIdRef.current += 1;
+    integrityRequestIdRef.current += 1;
+    setSelectedAttemptId(null);
+    setSettledDetail(null);
+    setSettledIntegrity(null);
+    setDetailRetryTick(0);
+    setIntegrityRetryTick(0);
+  }, []);
+
+  const openAttemptModal = (attemptId: string) => {
+    setSettledDetail(null);
+    setSettledIntegrity(null);
+    setDetailRetryTick(0);
+    setIntegrityRetryTick(0);
+    setDetailOpenNonce((prev) => prev + 1);
+    setSelectedAttemptId(attemptId);
+  };
+
   // Close modal on Escape
   useEffect(() => {
     if (!selectedAttemptId) {
@@ -355,7 +379,7 @@ export function AdminAttemptsPage() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setSelectedAttemptId(null);
+        closeAttemptModal();
       }
     };
 
@@ -363,7 +387,7 @@ export function AdminAttemptsPage() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [selectedAttemptId]);
+  }, [selectedAttemptId, closeAttemptModal]);
 
   const updateQueryParams = (updates: {
     search?: string;
@@ -871,11 +895,7 @@ export function AdminAttemptsPage() {
                           <Button
                             variant="secondary"
                             size="sm"
-                            onClick={() => {
-                              setDetailRetryTick(0);
-                              setIntegrityRetryTick(0);
-                              setSelectedAttemptId(attempt.id);
-                            }}
+                            onClick={() => openAttemptModal(attempt.id)}
                           >
                             View Details
                           </Button>
@@ -926,7 +946,7 @@ export function AdminAttemptsPage() {
           aria-labelledby="attempt-detail-modal-title"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
-              setSelectedAttemptId(null);
+              closeAttemptModal();
             }
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4 backdrop-blur-xs"
@@ -958,7 +978,7 @@ export function AdminAttemptsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setSelectedAttemptId(null)}
+                  onClick={closeAttemptModal}
                 >
                   Close
                 </Button>

@@ -105,15 +105,22 @@ export function submitAssessmentAttempt(attemptId: string): Promise<AssessmentSu
   });
 }
 
+const MAX_KEEPALIVE_BODY_BYTES = 4096;
+
 export function recordAttemptIntegrityEvent(
   attemptId: string,
   payload: RecordIntegrityEventPayload,
 ): Promise<IntegrityEventResponse> {
+  const body = JSON.stringify(payload);
+  const bodyBytes =
+    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(body).byteLength : body.length;
+
   return authenticatedRequest<IntegrityEventResponse>(
     `/v1/attempts/${attemptId}/integrity-events/`,
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body,
+      keepalive: bodyBytes <= MAX_KEEPALIVE_BODY_BYTES,
     },
   );
 }

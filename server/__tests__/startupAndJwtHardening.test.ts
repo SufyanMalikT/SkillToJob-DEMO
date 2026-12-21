@@ -116,17 +116,19 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
 
     it('unknown or invalid environments cannot trigger demo seeding', () => {
       expect(shouldSeedDemoData({ NODE_ENV: 'prod' })).toBe(false);
+      expect(shouldSeedDemoData({ NODE_ENV: 'prod', SEED_DEMO_DATA: 'true' })).toBe(false);
       expect(shouldSeedDemoData({ NODE_ENV: 'staging' })).toBe(false);
+      expect(shouldSeedDemoData({ NODE_ENV: 'staging', SEED_DEMO_DATA: 'true' })).toBe(false);
       expect(shouldSeedDemoData({ NODE_ENV: 'preview' })).toBe(false);
       expect(shouldSeedDemoData({ NODE_ENV: '' })).toBe(false);
       expect(shouldSeedDemoData({ NODE_ENV: '   ' })).toBe(false);
       expect(shouldSeedDemoData({ NODE_ENV: 'production' })).toBe(false);
-      expect(shouldSeedDemoData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'true' })).toBe(false);
+      expect(shouldSeedDemoData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'false' })).toBe(false);
 
       clearStore();
-      expect(seedInitialData({ NODE_ENV: 'prod' })).toBe(false);
+      expect(seedInitialData({ NODE_ENV: 'prod', SEED_DEMO_DATA: 'true' })).toBe(false);
       expect(store.users.size).toBe(0);
-      expect(seedInitialData({ NODE_ENV: 'staging' })).toBe(false);
+      expect(seedInitialData({ NODE_ENV: 'staging', SEED_DEMO_DATA: 'true' })).toBe(false);
       expect(store.users.size).toBe(0);
     });
   });
@@ -264,19 +266,38 @@ describe('Phase 4.7.3.2A — Production Startup & JWT Configuration Hardening', 
     });
   });
 
-  describe('6. Production initialization does not seed demo accounts', () => {
-    it('returns false for shouldSeedDemoData when NODE_ENV is production', () => {
+  describe('6. Production demo seeding is safe by default and requires explicit opt-in', () => {
+    it('returns false for shouldSeedDemoData when NODE_ENV is production without SEED_DEMO_DATA=true', () => {
       expect(shouldSeedDemoData({ NODE_ENV: 'production' })).toBe(false);
+      expect(shouldSeedDemoData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'false' })).toBe(false);
+      expect(shouldSeedDemoData({ NODE_ENV: 'production', SEED_DEMO_DATA: '' })).toBe(false);
     });
 
-    it('does not create demo accounts when seedInitialData is invoked in production', () => {
+    it('returns true for shouldSeedDemoData in production when SEED_DEMO_DATA=true', () => {
+      expect(shouldSeedDemoData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'true' })).toBe(true);
+    });
+
+    it('does not create demo accounts in production when SEED_DEMO_DATA is absent or false', () => {
       clearStore();
-      const seeded = seedInitialData({ NODE_ENV: 'production' });
-      expect(seeded).toBe(false);
+      expect(seedInitialData({ NODE_ENV: 'production' })).toBe(false);
       expect(store.users.size).toBe(0);
       expect(findUserByEmail('admin@skilltojob.dev')).toBeUndefined();
       expect(findUserByEmail('employer@skilltojob.dev')).toBeUndefined();
       expect(findUserByEmail('candidate@skilltojob.dev')).toBeUndefined();
+
+      expect(seedInitialData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'false' })).toBe(false);
+      expect(store.users.size).toBe(0);
+    });
+
+    it('seeds demo accounts and catalog in production only when SEED_DEMO_DATA=true', () => {
+      clearStore();
+      const seeded = seedInitialData({ NODE_ENV: 'production', SEED_DEMO_DATA: 'true' });
+      expect(seeded).toBe(true);
+      expect(store.users.size).toBe(3);
+      expect(findUserByEmail('admin@skilltojob.dev')).toBeDefined();
+      expect(findUserByEmail('employer@skilltojob.dev')).toBeDefined();
+      expect(findUserByEmail('candidate@skilltojob.dev')).toBeDefined();
+      expect(store.skills.size).toBe(6);
     });
 
     it('bootstrapProductionAdmin requires strong credentials and cannot use Password123!', () => {

@@ -87,10 +87,21 @@ export function IntegrityMonitorPanel({
               : 'Screen monitoring stopped when this attempt ended.'}
           </p>
           {screenMonitor.interruptionCount > 0 && (
-            <p className="mt-1.5 font-mono text-[11px] text-ink-muted tabular-nums">
-              {screenMonitor.interruptionCount} focus/visibility interruption
-              {screenMonitor.interruptionCount === 1 ? '' : 's'} observed
-            </p>
+            <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
+              <p>
+                {screenMonitor.interruptionCount} focus/visibility interruption
+                {screenMonitor.interruptionCount === 1 ? '' : 's'} detected locally
+              </p>
+              {(screenMonitor.recordedCount !== undefined ||
+                (screenMonitor.failedCount ?? 0) > 0) && (
+                <p>
+                  {screenMonitor.recordedCount ?? 0} recorded
+                  {(screenMonitor.failedCount ?? 0) > 0
+                    ? ` · ${screenMonitor.failedCount} failed to record`
+                    : ''}
+                </p>
+              )}
+            </div>
           )}
         </div>
 
