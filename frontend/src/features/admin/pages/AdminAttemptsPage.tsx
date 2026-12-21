@@ -7,9 +7,20 @@ import { Skeleton } from '../../../components/ui/Skeleton';
 import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
 import { listAdminAssessments } from '../../assessments/assessmentsApi';
 import { AuthApiError } from '../../auth/authApi';
-import { getAdminAttempt, listAdminAttempts, listAdminUsers } from '../adminApi';
+import {
+  getAdminAttempt,
+  getAdminAttemptIntegrity,
+  listAdminAttempts,
+  listAdminUsers,
+} from '../adminApi';
+import { AttemptIntegritySection } from '../components/AttemptIntegritySection';
+import {
+  formatIntegrityReviewStatusLabel,
+  getIntegrityReviewStatusBadgeVariant,
+} from '../integrityFormatters';
 import type {
   AdminAttemptDetailResponse,
+  AdminAttemptIntegrityDetailResponse,
   AdminAttemptsListResponse,
   AttemptMonitoringStatus,
 } from '../types';
@@ -106,6 +117,7 @@ export function AdminAttemptsPage() {
 
   const listRequestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
+  const integrityRequestIdRef = useRef(0);
 
   const loading = settledState?.requestKey !== requestKey;
   const data = settledState?.requestKey === requestKey ? settledState.data : null;
@@ -118,16 +130,29 @@ export function AdminAttemptsPage() {
   // Attempt detail modal state
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [detailRetryTick, setDetailRetryTick] = useState(0);
+  const [integrityRetryTick, setIntegrityRetryTick] = useState(0);
   const detailKey = selectedAttemptId ? `${selectedAttemptId}:${detailRetryTick}` : null;
+  const integrityKey = selectedAttemptId ? `${selectedAttemptId}:${integrityRetryTick}` : null;
   const [settledDetail, setSettledDetail] = useState<{
     key: string;
     data: AdminAttemptDetailResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [settledIntegrity, setSettledIntegrity] = useState<{
+    key: string;
+    data: AdminAttemptIntegrityDetailResponse | null;
     error: string | null;
   } | null>(null);
 
   const detailLoading = Boolean(detailKey && settledDetail?.key !== detailKey);
   const detailData = detailKey && settledDetail?.key === detailKey ? settledDetail.data : null;
   const detailError = detailKey && settledDetail?.key === detailKey ? settledDetail.error : null;
+
+  const integrityLoading = Boolean(integrityKey && settledIntegrity?.key !== integrityKey);
+  const integrityData =
+    integrityKey && settledIntegrity?.key === integrityKey ? settledIntegrity.data : null;
+  const integrityError =
+    integrityKey && settledIntegrity?.key === integrityKey ? settledIntegrity.error : null;
 
   useEffect(() => {
     let active = true;
@@ -278,6 +303,49 @@ export function AdminAttemptsPage() {
       active = false;
     };
   }, [selectedAttemptId, detailKey]);
+
+  // Fetch attempt integrity observations independently so partial errors don't block scores/progress
+  useEffect(() => {
+    if (!selectedAttemptId || !integrityKey) {
+      return;
+    }
+
+    let active = true;
+    const reqId = ++integrityRequestIdRef.current;
+
+    const fetchIntegrity = async () => {
+      try {
+        const response = await getAdminAttemptIntegrity(selectedAttemptId);
+        if (!active || reqId !== integrityRequestIdRef.current) {
+          return;
+        }
+        setSettledIntegrity({
+          key: integrityKey,
+          data: response,
+          error: null,
+        });
+      } catch (err) {
+        if (!active || reqId !== integrityRequestIdRef.current) {
+          return;
+        }
+        const msg =
+          err instanceof AuthApiError
+            ? err.message
+            : 'Unable to load integrity observations right now.';
+        setSettledIntegrity({
+          key: integrityKey,
+          data: null,
+          error: msg,
+        });
+      }
+    };
+
+    void fetchIntegrity();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedAttemptId, integrityKey]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -680,6 +748,7 @@ export function AdminAttemptsPage() {
                       <th className="px-5 py-3.5">Attempt Status</th>
                       <th className="px-5 py-3.5">Started &amp; Expiration</th>
                       <th className="px-5 py-3.5">Submission / Result</th>
+                      <th className="px-5 py-3.5">Integrity</th>
                       <th className="px-5 py-3.5 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -764,6 +833,39 @@ export function AdminAttemptsPage() {
                           )}
                         </td>
 
+                        {/* Integrity Indicator */}
+                        <td className="px-5 py-4">
+                          {attempt.integrity_review_status ||
+                          attempt.integrity_review_required ||
+                          (attempt.integrity_event_count ?? 0) > 0 ? (
+                            <div className="flex flex-col items-start gap-1">
+                              {attempt.integrity_review_status ? (
+                                <Badge
+                                  variant={getIntegrityReviewStatusBadgeVariant(
+                                    attempt.integrity_review_status,
+                                  )}
+                                >
+                                  {formatIntegrityReviewStatusLabel(
+                                    attempt.integrity_review_status,
+                                  )}
+                                </Badge>
+                              ) : attempt.integrity_review_required ? (
+                                <Badge variant="self-reported">Review Required</Badge>
+                              ) : null}
+                              {(attempt.integrity_event_count ?? 0) > 0 && (
+                                <Badge variant="evidence">
+                                  {attempt.integrity_event_count} observation
+                                  {attempt.integrity_event_count === 1 ? '' : 's'}
+                                </Badge>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="font-mono text-xs text-ink-muted">
+                              No observations
+                            </span>
+                          )}
+                        </td>
+
                         {/* Actions */}
                         <td className="px-5 py-4 text-right">
                           <Button
@@ -771,6 +873,7 @@ export function AdminAttemptsPage() {
                             size="sm"
                             onClick={() => {
                               setDetailRetryTick(0);
+                              setIntegrityRetryTick(0);
                               setSelectedAttemptId(attempt.id);
                             }}
                           >
@@ -828,7 +931,7 @@ export function AdminAttemptsPage() {
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4 backdrop-blur-xs"
         >
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[var(--radius-panel)] border border-line-strong bg-surface p-6 shadow-[var(--shadow-panel)]">
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-[var(--radius-panel)] border border-line-strong bg-surface p-6 shadow-[var(--shadow-panel)]">
             {/* Modal Header */}
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line-subtle pb-4">
               <div>
@@ -1063,6 +1166,18 @@ export function AdminAttemptsPage() {
                       </div>
                     )}
                   </Card>
+
+                  {/* Assessment Integrity Section */}
+                  <AttemptIntegritySection
+                    attemptId={detailData.id}
+                    data={integrityData}
+                    loading={integrityLoading}
+                    error={integrityError}
+                    onRetry={() => setIntegrityRetryTick((prev) => prev + 1)}
+                    fallbackCameraPolicy={detailData.camera_policy}
+                    fallbackReviewStatus={detailData.integrity_review_status}
+                    fallbackReviewRequired={detailData.integrity_review_required}
+                  />
                 </div>
               )
             )}

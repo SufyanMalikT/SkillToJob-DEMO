@@ -200,6 +200,11 @@ export interface AdminAttemptSummaryItem {
     difficulty: string;
   };
   submission: AdminAttemptSummarySubmission | null;
+  camera_policy?: IntegrityCameraPolicy;
+  integrity_review_required?: boolean;
+  integrity_review_status?: IntegrityReviewStatus | null;
+  integrity_event_count?: number;
+  camera_interrupted_at?: string | null;
 }
 
 export interface AdminAttemptsSummaryCounts {
@@ -276,6 +281,11 @@ export interface AdminAttemptDetailResponse {
     total_tasks_count: number;
   };
   submission: AdminAttemptDetailSubmission | null;
+  camera_policy?: IntegrityCameraPolicy;
+  integrity_review_required?: boolean;
+  integrity_review_status?: IntegrityReviewStatus | null;
+  integrity_event_count?: number;
+  camera_interrupted_at?: string | null;
 }
 
 export type IntegrityReviewStatus =

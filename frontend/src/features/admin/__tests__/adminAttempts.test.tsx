@@ -6,7 +6,89 @@ import { AppRoutes } from '../../../App';
 import { AuthProvider } from '../../auth/AuthContext';
 import { clearTokens, setTokens } from '../../auth/tokenStorage';
 import type { AuthUser } from '../../auth/types';
-import type { AdminAttemptDetailResponse, AdminAttemptSummaryItem } from '../types';
+import type {
+  AdminAttemptDetailResponse,
+  AdminAttemptIntegrityDetailResponse,
+  AdminAttemptSummaryItem,
+  IntegritySignalEventType,
+} from '../types';
+
+function emptyByType(): Record<IntegritySignalEventType, number> {
+  return {
+    TAB_HIDDEN: 0,
+    TAB_VISIBLE: 0,
+    WINDOW_BLUR: 0,
+    WINDOW_FOCUS: 0,
+    FACE_NOT_DETECTED: 0,
+    MULTIPLE_FACES_DETECTED: 0,
+    FACE_DETECTED: 0,
+    CAMERA_PERMISSION_DENIED: 0,
+    CAMERA_DISCONNECTED: 0,
+  };
+}
+
+function buildIntegrityResponse(
+  attemptId: string,
+  overrides: Partial<AdminAttemptIntegrityDetailResponse> = {},
+): AdminAttemptIntegrityDetailResponse {
+  return {
+    attempt: {
+      id: attemptId,
+      attempt_number: 1,
+      max_attempts: 3,
+      status: 'SUBMITTED',
+      started_at: '2026-12-07T09:00:00Z',
+      expires_at: '2026-12-07T10:00:00Z',
+      duration_minutes: 60,
+      created_at: '2026-12-07T09:00:00Z',
+      updated_at: '2026-12-07T09:48:00Z',
+    },
+    assessment: {
+      id: 'assess-2',
+      title: 'Database Query Tuning',
+      difficulty: 'INTERMEDIATE',
+      status: 'PUBLISHED',
+      camera_policy: 'OPTIONAL',
+      passing_score: 75,
+    },
+    candidate: {
+      id: 'cand-2',
+      first_name: 'Claude',
+      last_name: 'Shannon',
+      full_name: 'Claude Shannon',
+      email: 'claude@skilltojob.dev',
+    },
+    submission: {
+      id: 'sub-99',
+      status: 'EVALUATED',
+      submitted_at: '2026-12-07T09:48:00Z',
+      reviewed_at: '2026-12-07T11:30:00Z',
+      passed: true,
+      final_score: 92,
+      final_percentage: 92,
+      total_max_points: 100,
+    },
+    camera_policy: 'OPTIONAL',
+    integrity_review_required: false,
+    review_status: null,
+    review: null,
+    camera_interruption_summary: {
+      first_interrupted_at: null,
+      latest_interrupted_at: null,
+      disconnect_count: 0,
+      permission_denied_count: 0,
+    },
+    event_counts: {
+      total: 0,
+      by_category: { BROWSER: 0, CAMERA: 0 },
+      by_type: emptyByType(),
+    },
+    events: [],
+    lifecycle_events: [],
+    audit_history: [],
+    ...overrides,
+  };
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -541,6 +623,12 @@ describe('Admin Assessment Attempt Monitoring (/admin/attempts)', () => {
       if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
       if (url.includes('/v1/admin/assessments/')) return jsonResponse({ results: [] });
       if (url.includes('/v1/admin/users/')) return jsonResponse({ results: [] });
+      if (url.endsWith('/v1/admin/attempts/att-submitted/integrity/')) {
+        return jsonResponse(buildIntegrityResponse('att-submitted'));
+      }
+      if (url.endsWith('/v1/admin/attempts/att-in-progress/integrity/')) {
+        return jsonResponse(buildIntegrityResponse('att-in-progress'));
+      }
       if (url.endsWith('/v1/admin/attempts/att-submitted/')) {
         submittedDetailCalls += 1;
         if (submittedDetailCalls === 1) {
@@ -605,5 +693,349 @@ describe('Admin Assessment Attempt Monitoring (/admin/attempts)', () => {
     const dialogText = dialog.textContent ?? '';
     expect(dialogText).not.toMatch(/response_text|selected_option_id|correct_option_id|overall_feedback|reviewer_id/i);
     expect(within(dialog).queryByRole('button', { name: /reset|expire|delete|edit|modify/i })).not.toBeInTheDocument();
+  });
+
+  it('6. shows integrity observation indicators on the attempts list and full chronological browser + camera timeline in the detail modal', async () => {
+    const user = userEvent.setup();
+
+    const flaggedAttempt: AdminAttemptSummaryItem = {
+      ...submittedAttempt,
+      id: 'att-flagged',
+      camera_policy: 'REQUIRED',
+      integrity_review_required: true,
+      integrity_review_status: 'PENDING',
+      integrity_event_count: 6,
+      camera_interrupted_at: '2026-12-07T09:12:00Z',
+    };
+
+    const browserOnlyAttempt: AdminAttemptSummaryItem = {
+      ...inProgressAttempt,
+      id: 'att-browser-only',
+      camera_policy: 'OPTIONAL',
+      integrity_review_required: false,
+      integrity_review_status: null,
+      integrity_event_count: 1,
+      camera_interrupted_at: null,
+    };
+
+    const cleanAttempt: AdminAttemptSummaryItem = {
+      ...expiredAttempt,
+      id: 'att-clean',
+      camera_policy: 'OPTIONAL',
+      integrity_review_required: false,
+      integrity_review_status: null,
+      integrity_event_count: 0,
+      camera_interrupted_at: null,
+    };
+
+    // Intentionally return events out of chronological order to verify sorting
+    const integrityPayload = buildIntegrityResponse('att-flagged', {
+      camera_policy: 'REQUIRED',
+      integrity_review_required: true,
+      review_status: 'PENDING',
+      review: {
+        id: 'rev-1',
+        attempt_id: 'att-flagged',
+        assessment_id: 'assess-2',
+        candidate_id: 'cand-2',
+        camera_policy: 'REQUIRED',
+        status: 'PENDING',
+        created_at: '2026-12-07T09:12:00Z',
+        updated_at: '2026-12-07T09:12:00Z',
+        latest_decision_at: null,
+        reviewer_id: null,
+        summary: {
+          total_events: 6,
+          browser_events: 4,
+          camera_events: 2,
+          event_counts_by_type: {
+            ...emptyByType(),
+            TAB_HIDDEN: 1,
+            TAB_VISIBLE: 1,
+            WINDOW_BLUR: 1,
+            WINDOW_FOCUS: 1,
+            FACE_NOT_DETECTED: 1,
+            CAMERA_DISCONNECTED: 1,
+          },
+          first_camera_interrupted_at: '2026-12-07T09:12:00Z',
+          latest_event_at: '2026-12-07T09:15:00Z',
+          trigger_reason: 'CAMERA_DISCONNECTED',
+        },
+      },
+      camera_interruption_summary: {
+        first_interrupted_at: '2026-12-07T09:12:00Z',
+        latest_interrupted_at: '2026-12-07T09:12:00Z',
+        disconnect_count: 1,
+        permission_denied_count: 0,
+      },
+      event_counts: {
+        total: 6,
+        by_category: { BROWSER: 4, CAMERA: 2 },
+        by_type: {
+          ...emptyByType(),
+          TAB_HIDDEN: 1,
+          TAB_VISIBLE: 1,
+          WINDOW_BLUR: 1,
+          WINDOW_FOCUS: 1,
+          FACE_NOT_DETECTED: 1,
+          CAMERA_DISCONNECTED: 1,
+        },
+      },
+      events: [
+        {
+          id: 'ev-6',
+          attempt_id: 'att-flagged',
+          category: 'CAMERA',
+          event_type: 'FACE_NOT_DETECTED',
+          recorded_at: '2026-12-07T09:15:00Z',
+          metadata: { face_count: 0, detector_backend: 'native', duration_ms: 4200 },
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+        {
+          id: 'ev-1',
+          attempt_id: 'att-flagged',
+          category: 'BROWSER',
+          event_type: 'TAB_HIDDEN',
+          recorded_at: '2026-12-07T09:05:00Z',
+          metadata: {},
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+        {
+          id: 'ev-3',
+          attempt_id: 'att-flagged',
+          category: 'BROWSER',
+          event_type: 'WINDOW_BLUR',
+          recorded_at: '2026-12-07T09:08:00Z',
+          metadata: {},
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+        {
+          id: 'ev-5',
+          attempt_id: 'att-flagged',
+          category: 'CAMERA',
+          event_type: 'CAMERA_DISCONNECTED',
+          recorded_at: '2026-12-07T09:12:00Z',
+          metadata: { reason: 'track_ended' },
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+        {
+          id: 'ev-2',
+          attempt_id: 'att-flagged',
+          category: 'BROWSER',
+          event_type: 'TAB_VISIBLE',
+          recorded_at: '2026-12-07T09:05:12Z',
+          metadata: { duration_ms: 12000 },
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+        {
+          id: 'ev-4',
+          attempt_id: 'att-flagged',
+          category: 'BROWSER',
+          event_type: 'WINDOW_FOCUS',
+          recorded_at: '2026-12-07T09:08:05Z',
+          metadata: { duration_ms: 5000 },
+          trust_level: 'CLIENT_OBSERVATION',
+        },
+      ],
+    });
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.includes('/v1/admin/assessments/')) return jsonResponse({ results: [] });
+      if (url.includes('/v1/admin/users/')) return jsonResponse({ results: [] });
+      if (url.endsWith('/v1/admin/attempts/att-flagged/integrity/')) {
+        return jsonResponse(integrityPayload);
+      }
+      if (url.endsWith('/v1/admin/attempts/att-clean/integrity/')) {
+        return jsonResponse(buildIntegrityResponse('att-clean'));
+      }
+      if (url.endsWith('/v1/admin/attempts/att-flagged/')) {
+        return jsonResponse({
+          ...submittedAttemptDetail,
+          id: 'att-flagged',
+          camera_policy: 'REQUIRED',
+          integrity_review_required: true,
+          integrity_review_status: 'PENDING',
+          integrity_event_count: 6,
+        });
+      }
+      if (url.endsWith('/v1/admin/attempts/att-clean/')) {
+        return jsonResponse({
+          ...unsubmittedAttemptDetail,
+          id: 'att-clean',
+          status: 'EXPIRED',
+          camera_policy: 'OPTIONAL',
+          integrity_review_required: false,
+          integrity_review_status: null,
+          integrity_event_count: 0,
+        });
+      }
+      if (url.includes('/v1/admin/attempts/')) {
+        return jsonResponse({
+          count: 3,
+          page: 1,
+          page_size: 20,
+          total_pages: 1,
+          next: null,
+          previous: null,
+          summary: { total: 3, in_progress: 1, submitted: 1, expired: 1 },
+          results: [flaggedAttempt, browserOnlyAttempt, cleanAttempt],
+        });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAdminAttempts();
+    const table = await screen.findByRole('table');
+    const rows = within(table).getAllByRole('row');
+
+    // Table indicators
+    expect(within(rows[1]).getByText('Pending review')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('6 observations')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('1 observation')).toBeInTheDocument();
+    expect(within(rows[3]).getByText('No observations')).toBeInTheDocument();
+
+    // Open flagged attempt detail modal
+    await user.click(within(rows[1]).getByRole('button', { name: 'View Details' }));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(await within(dialog).findByText('Assessment Integrity')).toBeInTheDocument();
+    expect(within(dialog).getByText('Camera Required')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Observations alone do not prove misconduct or change scores/i),
+    ).toBeInTheDocument();
+
+    const countsRegion = within(dialog).getByLabelText('Integrity observation counts');
+    expect(within(countsRegion).getByText('1 hidden · 1 visible')).toBeInTheDocument();
+    expect(within(countsRegion).getByText('1 blur · 1 focus')).toBeInTheDocument();
+    expect(within(countsRegion).getByText('4 browser · 2 camera')).toBeInTheDocument();
+
+    // Camera interruption summary
+    expect(within(dialog).getByText('Camera interruption summary')).toBeInTheDocument();
+
+    // Verify chronological ordering & metadata rendering
+    const timeline = within(dialog).getByLabelText('Integrity event timeline');
+    const items = within(timeline).getAllByRole('listitem');
+    expect(items).toHaveLength(6);
+    expect(items[0]).toHaveTextContent('TAB_HIDDEN');
+    expect(items[1]).toHaveTextContent('TAB_VISIBLE');
+    expect(items[1]).toHaveTextContent('12.0s');
+    expect(items[2]).toHaveTextContent('WINDOW_BLUR');
+    expect(items[3]).toHaveTextContent('WINDOW_FOCUS');
+    expect(items[3]).toHaveTextContent('5.0s');
+    expect(items[4]).toHaveTextContent('CAMERA_DISCONNECTED');
+    expect(items[4]).toHaveTextContent('track_ended');
+    expect(items[5]).toHaveTextContent('FACE_NOT_DETECTED');
+    expect(items[5]).toHaveTextContent('native');
+    expect(items[5]).toHaveTextContent('4.2s');
+
+    const reviewLink = within(dialog).getByRole('link', {
+      name: /Open in Integrity Review Workspace/i,
+    });
+    expect(reviewLink).toHaveAttribute('href', '/admin/integrity-reviews/att-flagged');
+
+    // Privacy guard remains intact with integrity section rendered
+    expect(dialog.textContent ?? '').not.toMatch(
+      /response_text|selected_option_id|correct_option_id|overall_feedback|reviewer_id/i,
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    // Open clean attempt detail modal and verify empty state
+    await user.click(within(rows[3]).getByRole('button', { name: 'View Details' }));
+    const cleanDialog = await screen.findByRole('dialog');
+    expect(
+      await within(cleanDialog).findByText(
+        'No integrity observations were recorded for this attempt.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(cleanDialog).getByText('No Review Required')).toBeInTheDocument();
+  });
+
+  it('7. keeps attempt scores visible when the integrity endpoint fails and supports scoped Retry Integrity', async () => {
+    const user = userEvent.setup();
+    let integrityCalls = 0;
+
+    const observedAttempt: AdminAttemptSummaryItem = {
+      ...submittedAttempt,
+      id: 'att-retry-integrity',
+      integrity_event_count: 2,
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.includes('/v1/admin/assessments/')) return jsonResponse({ results: [] });
+      if (url.includes('/v1/admin/users/')) return jsonResponse({ results: [] });
+      if (url.endsWith('/v1/admin/attempts/att-retry-integrity/integrity/')) {
+        integrityCalls += 1;
+        if (integrityCalls === 1) {
+          return jsonResponse({ detail: 'Integrity timeline temporarily unavailable.' }, 503);
+        }
+        return jsonResponse(
+          buildIntegrityResponse('att-retry-integrity', {
+            event_counts: {
+              total: 2,
+              by_category: { BROWSER: 2, CAMERA: 0 },
+              by_type: { ...emptyByType(), TAB_HIDDEN: 1, TAB_VISIBLE: 1 },
+            },
+            events: [
+              {
+                id: 'ev-r1',
+                attempt_id: 'att-retry-integrity',
+                category: 'BROWSER',
+                event_type: 'TAB_HIDDEN',
+                recorded_at: '2026-12-07T09:10:00Z',
+                metadata: {},
+                trust_level: 'CLIENT_OBSERVATION',
+              },
+              {
+                id: 'ev-r2',
+                attempt_id: 'att-retry-integrity',
+                category: 'BROWSER',
+                event_type: 'TAB_VISIBLE',
+                recorded_at: '2026-12-07T09:10:08Z',
+                metadata: { duration_ms: 8000 },
+                trust_level: 'CLIENT_OBSERVATION',
+              },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/attempts/att-retry-integrity/')) {
+        return jsonResponse({ ...submittedAttemptDetail, id: 'att-retry-integrity' });
+      }
+      if (url.includes('/v1/admin/attempts/')) {
+        return jsonResponse({
+          count: 1,
+          page: 1,
+          page_size: 20,
+          total_pages: 1,
+          next: null,
+          previous: null,
+          summary: { total: 1, in_progress: 0, submitted: 1, expired: 0 },
+          results: [observedAttempt],
+        });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAdminAttempts();
+    const table = await screen.findByRole('table');
+    await user.click(within(table).getByRole('button', { name: 'View Details' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Attempt scores remain visible despite integrity failure
+    expect(await within(dialog).findByText('92 / 100 pts (92%)')).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Integrity timeline temporarily unavailable.'),
+    ).toBeInTheDocument();
+
+    // Retry integrity only
+    await user.click(within(dialog).getByRole('button', { name: 'Retry Integrity' }));
+    const timeline = await within(dialog).findByLabelText('Integrity event timeline');
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(timeline).getByText('8.0s')).toBeInTheDocument();
   });
 });
