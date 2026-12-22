@@ -126,6 +126,22 @@ function formatDateTime(iso: string): string {
   });
 }
 
+function formatEstimatedDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return 'Unknown';
+  }
+  if (ms < 1000) {
+    return `${Math.round(ms)} ms`;
+  }
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
 function formatReviewStatusLabel(status: IntegrityReviewStatus): string {
   switch (status) {
     case 'PENDING':
@@ -855,6 +871,21 @@ export function AdminIntegrityReviewsPage() {
                               <span aria-hidden="true"> · </span>
                               Total: {signalCounts.total}
                             </div>
+                            {item.browser_interruption_summary && (
+                              <p className="mt-1 text-xs text-ink-secondary">
+                                Tab/focus interruptions:{' '}
+                                <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                  {item.browser_interruption_summary.interruption_count}
+                                </span>
+                                <span aria-hidden="true"> · </span>
+                                Reported hidden:{' '}
+                                <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                  {formatEstimatedDurationMs(
+                                    item.browser_interruption_summary.reported_hidden_duration_ms,
+                                  )}
+                                </span>
+                              </p>
+                            )}
                             <p className="mt-1 text-xs text-ink-secondary">
                               {item.first_camera_interrupted_at ? (
                                 <>
@@ -867,6 +898,11 @@ export function AdminIntegrityReviewsPage() {
                                 'No camera interruption'
                               )}
                             </p>
+                            {item.trigger_reason && (
+                              <p className="mt-1 max-w-xs text-xs leading-snug text-ink-secondary">
+                                Trigger: {item.trigger_reason}
+                              </p>
+                            )}
                             <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
                               CLIENT_OBSERVATION
                             </p>

@@ -58,6 +58,25 @@ export type IntegrityReviewStatus =
   | 'WARNING_ISSUED'
   | 'VIOLATION_CONFIRMED';
 
+export const BROWSER_INTERRUPTION_REVIEW_POLICY = {
+  /** Minimum distinct TAB_HIDDEN or genuine WINDOW_BLUR interruptions to flag an attempt. */
+  minInterruptionCount: 3,
+  /** Minimum cumulative client-reported hidden duration (ms) from TAB_VISIBLE events to flag an attempt. */
+  minReportedHiddenDurationMs: 120_000,
+  /** Window (ms) used to coalesce overlapping TAB_HIDDEN + WINDOW_BLUR pairs from one tab switch. */
+  duplicateCoalesceWindowMs: 150,
+  /** Hard per-event upper bound (ms) accepted for client-reported duration metadata. */
+  maxDurationMs: 24 * 60 * 60 * 1000,
+} as const;
+
+export function isFinalIntegrityReviewStatus(status: IntegrityReviewStatus): boolean {
+  return (
+    status === 'CLEARED' ||
+    status === 'WARNING_ISSUED' ||
+    status === 'VIOLATION_CONFIRMED'
+  );
+}
+
 export interface IntegrityReviewSummary {
   total_events: number;
   browser_events: number;
@@ -66,6 +85,12 @@ export interface IntegrityReviewSummary {
   first_camera_interrupted_at: string | null;
   latest_event_at: string | null;
   trigger_reason: string | null;
+  browser_interruption_count: number;
+  reported_hidden_duration_ms: number | null;
+  reported_hidden_duration_is_estimated: true;
+  unknown_hidden_duration_events: number;
+  first_browser_interrupted_at: string | null;
+  latest_browser_interrupted_at: string | null;
 }
 
 export interface IntegrityReviewRecord {
@@ -505,11 +530,30 @@ export function summarizeAttemptIntegrityEvents(
   events: AttemptIntegrityEventRecord[],
   firstCameraInterruptedAt: string | null = null,
   triggerReason: string | null = null,
+  options?: { maxAttemptDurationMs?: number | null },
 ): IntegrityReviewSummary {
   const byType = createEmptyIntegrityEventCountsByType();
   let browserEvents = 0;
   let cameraEvents = 0;
   let latestEventAt: string | null = null;
+
+  let browserInterruptionCount = 0;
+  let firstBrowserInterruptedAt: string | null = null;
+  let latestBrowserInterruptedAt: string | null = null;
+  let lastInterruption: { type: 'TAB_HIDDEN' | 'WINDOW_BLUR'; timeMs: number } | null = null;
+  let lastPairCoalesced = false;
+
+  const rawMaxAttemptDuration = options?.maxAttemptDurationMs ?? null;
+  const effectiveMaxDurationMs =
+    rawMaxAttemptDuration !== null &&
+    Number.isFinite(rawMaxAttemptDuration) &&
+    rawMaxAttemptDuration > 0
+      ? Math.min(BROWSER_INTERRUPTION_REVIEW_POLICY.maxDurationMs, Math.round(rawMaxAttemptDuration))
+      : BROWSER_INTERRUPTION_REVIEW_POLICY.maxDurationMs;
+
+  let reportedHiddenDurationSum = 0;
+  let reportedDurationEvents = 0;
+  let unknownHiddenDurationEvents = 0;
 
   for (const ev of events) {
     if (ev.category === 'BROWSER') {
@@ -521,7 +565,53 @@ export function summarizeAttemptIntegrityEvents(
     if (!latestEventAt || ev.recorded_at > latestEventAt) {
       latestEventAt = ev.recorded_at;
     }
+
+    if (ev.event_type === 'TAB_HIDDEN' || ev.event_type === 'WINDOW_BLUR') {
+      const eventTimeMs = Date.parse(ev.recorded_at);
+      const canCoalesceOppositePair =
+        lastInterruption !== null &&
+        !lastPairCoalesced &&
+        lastInterruption.type !== ev.event_type &&
+        !Number.isNaN(eventTimeMs) &&
+        !Number.isNaN(lastInterruption.timeMs) &&
+        Math.abs(eventTimeMs - lastInterruption.timeMs) <=
+          BROWSER_INTERRUPTION_REVIEW_POLICY.duplicateCoalesceWindowMs;
+
+      if (canCoalesceOppositePair) {
+        lastPairCoalesced = true;
+      } else {
+        browserInterruptionCount += 1;
+        if (!firstBrowserInterruptedAt) {
+          firstBrowserInterruptedAt = ev.recorded_at;
+        }
+        latestBrowserInterruptedAt = ev.recorded_at;
+        lastInterruption = {
+          type: ev.event_type,
+          timeMs: eventTimeMs,
+        };
+        lastPairCoalesced = false;
+      }
+    } else if (ev.event_type === 'TAB_VISIBLE' || ev.event_type === 'WINDOW_FOCUS') {
+      lastInterruption = null;
+      lastPairCoalesced = false;
+
+      if (ev.event_type === 'TAB_VISIBLE') {
+        const rawDuration = ev.metadata?.duration_ms;
+        if (typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0) {
+          const boundedDuration = Math.min(Math.round(rawDuration), effectiveMaxDurationMs);
+          reportedHiddenDurationSum += boundedDuration;
+          reportedDurationEvents += 1;
+        } else {
+          unknownHiddenDurationEvents += 1;
+        }
+      }
+    }
   }
+
+  const reportedHiddenDurationMs =
+    reportedDurationEvents > 0
+      ? Math.min(reportedHiddenDurationSum, effectiveMaxDurationMs)
+      : null;
 
   return {
     total_events: events.length,
@@ -531,6 +621,12 @@ export function summarizeAttemptIntegrityEvents(
     first_camera_interrupted_at: firstCameraInterruptedAt,
     latest_event_at: latestEventAt,
     trigger_reason: triggerReason,
+    browser_interruption_count: browserInterruptionCount,
+    reported_hidden_duration_ms: reportedHiddenDurationMs,
+    reported_hidden_duration_is_estimated: true,
+    unknown_hidden_duration_events: unknownHiddenDurationEvents,
+    first_browser_interrupted_at: firstBrowserInterruptedAt,
+    latest_browser_interrupted_at: latestBrowserInterruptedAt,
   };
 }
 
@@ -654,7 +750,7 @@ export function getIntegrityAppealAuditLogsForAppeal(
 
 export function ensureIntegrityReviewForAttempt(
   attempt: AssessmentAttemptRecord,
-  options?: { triggerReason?: string; recordedAt?: string },
+  options?: { triggerReason?: string; recordedAt?: string; maxAttemptDurationMs?: number | null },
 ): IntegrityReviewRecord | null {
   const existing = findIntegrityReviewByAttemptId(attempt.id);
   const events = getIntegrityEventsForAttempt(attempt.id);
@@ -662,13 +758,28 @@ export function ensureIntegrityReviewForAttempt(
   const cameraPolicy = resolveCameraPolicy(attempt.camera_policy ?? assessment?.camera_policy);
   const timestamp = options?.recordedAt ?? nowIso();
 
+  let maxAttemptDurationMs = options?.maxAttemptDurationMs ?? null;
+  if (maxAttemptDurationMs === null) {
+    const startedMs = Date.parse(attempt.started_at);
+    const expiresMs = Date.parse(attempt.expires_at);
+    if (!Number.isNaN(startedMs) && !Number.isNaN(expiresMs) && expiresMs > startedMs) {
+      maxAttemptDurationMs = expiresMs - startedMs;
+    }
+  }
+
   if (existing) {
+    // Preserve finalized integrity review outcomes, timestamps, trigger reasons, and audit logs verbatim.
+    if (isFinalIntegrityReviewStatus(existing.status)) {
+      return existing;
+    }
+
     existing.camera_policy = cameraPolicy;
     existing.updated_at = timestamp;
     existing.summary = summarizeAttemptIntegrityEvents(
       events,
       attempt.camera_interrupted_at ?? existing.summary.first_camera_interrupted_at ?? null,
       existing.summary.trigger_reason ?? options?.triggerReason ?? null,
+      { maxAttemptDurationMs },
     );
     return existing;
   }
@@ -694,6 +805,7 @@ export function ensureIntegrityReviewForAttempt(
       events,
       attempt.camera_interrupted_at ?? null,
       triggerReason,
+      { maxAttemptDurationMs },
     ),
   };
   store.integrityReviews.set(review.id, review);

@@ -342,6 +342,16 @@ export interface AdminIntegrityReviewQueueItem {
     by_type: Record<IntegritySignalEventType, number>;
   };
   first_camera_interrupted_at: string | null;
+  trigger_reason?: string | null;
+  browser_interruption_summary?: {
+    interruption_count: number;
+    reported_hidden_duration_ms: number | null;
+    reported_hidden_duration_is_estimated: boolean;
+    unknown_hidden_duration_events: number;
+    first_interrupted_at: string | null;
+    latest_interrupted_at: string | null;
+    trust_level: 'CLIENT_OBSERVATION';
+  };
   latest_decision_at: string | null;
   reviewer_id: string | null;
   created_at: string;
@@ -431,6 +441,12 @@ export interface AdminIntegrityReviewRecord {
     first_camera_interrupted_at: string | null;
     latest_event_at: string | null;
     trigger_reason: string | null;
+    browser_interruption_count?: number;
+    reported_hidden_duration_ms?: number | null;
+    reported_hidden_duration_is_estimated?: boolean;
+    unknown_hidden_duration_events?: number;
+    first_browser_interrupted_at?: string | null;
+    latest_browser_interrupted_at?: string | null;
   };
 }
 
@@ -492,6 +508,21 @@ export interface AdminAttemptIntegrityDetailResponse {
     latest_interrupted_at: string | null;
     disconnect_count: number;
     permission_denied_count: number;
+  };
+  browser_interruption_summary?: {
+    interruption_count: number;
+    reported_hidden_duration_ms: number | null;
+    reported_hidden_duration_is_estimated: boolean;
+    unknown_hidden_duration_events: number;
+    first_interrupted_at: string | null;
+    latest_interrupted_at: string | null;
+    trigger_reason: string | null;
+    policy_thresholds?: {
+      min_interruption_count: number;
+      min_reported_hidden_duration_ms: number;
+      duplicate_coalesce_window_ms: number;
+    };
+    trust_level: 'CLIENT_OBSERVATION';
   };
   event_counts: {
     total: number;

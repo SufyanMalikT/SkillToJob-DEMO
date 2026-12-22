@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
+  BROWSER_INTERRUPTION_REVIEW_POLICY,
   ensureIntegrityReviewForAttempt,
   expireStaleAttempts,
   getIntegrityEventsForAttempt,
@@ -10,15 +11,17 @@ import {
   recordIntegrityEvent,
   resolveCameraPolicy,
   store,
+  summarizeAttemptIntegrityEvents,
   type AttemptIntegrityEventRecord,
   type IntegrityEventCategory,
   type IntegrityEventMetadata,
   type IntegrityEventType,
+  type IntegrityReviewSummary,
 } from './store.ts';
 
 const MAX_EVENT_BODY_BYTES = 4096;
 const MAX_REASON_LENGTH = 200;
-const MAX_DURATION_MS = 24 * 60 * 60 * 1000;
+const MAX_DURATION_MS = BROWSER_INTERRUPTION_REVIEW_POLICY.maxDurationMs;
 const MAX_FACE_COUNT = 50;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const MAX_EVENTS_PER_WINDOW = 30;
@@ -135,6 +138,62 @@ function validateAndNormalizeMetadata(rawMetadata: unknown): {
   }
 
   return { metadata: normalized };
+}
+
+function computeAttemptMaxDurationMs(attempt: {
+  started_at: string;
+  expires_at: string;
+}): number | null {
+  const startedMs = Date.parse(attempt.started_at);
+  const expiresMs = Date.parse(attempt.expires_at);
+  if (Number.isNaN(startedMs) || Number.isNaN(expiresMs) || expiresMs <= startedMs) {
+    return null;
+  }
+  return expiresMs - startedMs;
+}
+
+function formatDurationLabel(ms: number): string {
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+function evaluateBrowserInterruptionPolicy(summary: IntegrityReviewSummary): {
+  triggered: boolean;
+  triggerReason: string | null;
+} {
+  const { minInterruptionCount, minReportedHiddenDurationMs } = BROWSER_INTERRUPTION_REVIEW_POLICY;
+  const countTriggered = summary.browser_interruption_count >= minInterruptionCount;
+  const durationTriggered =
+    summary.reported_hidden_duration_ms !== null &&
+    summary.reported_hidden_duration_ms >= minReportedHiddenDurationMs;
+
+  if (!countTriggered && !durationTriggered) {
+    return { triggered: false, triggerReason: null };
+  }
+
+  if (countTriggered && durationTriggered && summary.reported_hidden_duration_ms !== null) {
+    return {
+      triggered: true,
+      triggerReason: `Client reported ${summary.browser_interruption_count} browser interruption events and ${formatDurationLabel(summary.reported_hidden_duration_ms)} estimated hidden tab duration (threshold: ${minInterruptionCount} interruptions or ${formatDurationLabel(minReportedHiddenDurationMs)}).`,
+    };
+  }
+
+  if (countTriggered) {
+    return {
+      triggered: true,
+      triggerReason: `Client reported ${summary.browser_interruption_count} browser interruption events during the attempt (threshold: ${minInterruptionCount}).`,
+    };
+  }
+
+  return {
+    triggered: true,
+    triggerReason: `Client reported ${formatDurationLabel(summary.reported_hidden_duration_ms ?? 0)} estimated hidden tab duration during the attempt (threshold: ${formatDurationLabel(minReportedHiddenDurationMs)}).`,
+  };
 }
 
 function serializeIntegrityEvent(event: AttemptIntegrityEventRecord) {
@@ -262,13 +321,22 @@ integrityRouter.post(
     }
 
     const recordedAt = nowIso();
+    const attemptMaxDurationMs = computeAttemptMaxDurationMs(attempt);
+    const normalizedMetadata: IntegrityEventMetadata = { ...(metadataCheck.metadata ?? {}) };
+    if (
+      normalizedMetadata.duration_ms !== undefined &&
+      attemptMaxDurationMs !== null &&
+      normalizedMetadata.duration_ms > attemptMaxDurationMs
+    ) {
+      normalizedMetadata.duration_ms = attemptMaxDurationMs;
+    }
+
     const effectiveCameraPolicy = resolveCameraPolicy(
       attempt.camera_policy ?? assessment.camera_policy,
     );
-    if (
-      effectiveCameraPolicy === 'REQUIRED' &&
-      rawEventType === 'CAMERA_DISCONNECTED'
-    ) {
+    const cameraDisconnectTriggered =
+      effectiveCameraPolicy === 'REQUIRED' && rawEventType === 'CAMERA_DISCONNECTED';
+    if (cameraDisconnectTriggered) {
       attempt.integrity_review_required = true;
       if (!attempt.camera_interrupted_at) {
         attempt.camera_interrupted_at = recordedAt;
@@ -284,16 +352,41 @@ integrityRouter.post(
       category,
       event_type: rawEventType as IntegrityEventType,
       recorded_at: recordedAt,
-      metadata: metadataCheck.metadata ?? {},
+      metadata: normalizedMetadata,
       trust_level: 'CLIENT_OBSERVATION',
     };
 
     recordIntegrityEvent(record);
+
+    const updatedEvents = getIntegrityEventsForAttempt(attempt.id);
+    const updatedSummary = summarizeAttemptIntegrityEvents(
+      updatedEvents,
+      attempt.camera_interrupted_at ?? null,
+      null,
+      { maxAttemptDurationMs: attemptMaxDurationMs },
+    );
+    const browserPolicy = evaluateBrowserInterruptionPolicy(updatedSummary);
+
+    if (browserPolicy.triggered && !attempt.integrity_review_required) {
+      attempt.integrity_review_required = true;
+      attempt.updated_at = recordedAt;
+    }
+
     if (attempt.integrity_review_required) {
+      let triggerReason: string | undefined;
+      if (cameraDisconnectTriggered && browserPolicy.triggerReason) {
+        triggerReason = `Unexpected camera disconnection recorded during a camera-required assessment. ${browserPolicy.triggerReason}`;
+      } else if (cameraDisconnectTriggered) {
+        triggerReason =
+          'Unexpected camera disconnection recorded during a camera-required assessment.';
+      } else if (browserPolicy.triggerReason) {
+        triggerReason = browserPolicy.triggerReason;
+      }
+
       ensureIntegrityReviewForAttempt(attempt, {
-        triggerReason:
-          'Unexpected camera disconnection recorded during a camera-required assessment.',
+        triggerReason,
         recordedAt,
+        maxAttemptDurationMs: attemptMaxDurationMs,
       });
     }
 

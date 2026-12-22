@@ -27,12 +27,17 @@
 - **Manual Rubric Evaluation (`/admin/submissions`):** Review pending short-answer and practical-text submissions against structured criteria and finalize scores without leaking answer keys to candidates.
 - **Attempt Monitoring (`/admin/attempts`):** Inspect attempt status and progress summaries.
 
-### 5. Assessment Integrity Monitoring & Review (Read-Only)
-- **Client Signal Collection (`server/integrity.ts`):** During active attempts, the frontend records browser visibility/focus transitions (`TAB_HIDDEN`, `TAB_VISIBLE`, `WINDOW_BLUR`, `WINDOW_FOCUS`) and optional or policy-required camera/face-count events (`FACE_DETECTED`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES_DETECTED`, `CAMERA_PERMISSION_DENIED`, `CAMERA_DISCONNECTED`) via `@mediapipe/tasks-vision` or fallback detectors.
+### 5. Assessment Integrity Monitoring, Review & Appeals
+- **Client Signal Collection (`server/integrity.ts`):** During active attempts, the frontend records browser visibility/focus transitions (`TAB_HIDDEN`, `TAB_VISIBLE`, `WINDOW_BLUR`, `WINDOW_FOCUS`, with 150 ms client-side blur coalescing) and optional or policy-required camera/face-count events (`FACE_DETECTED`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES_DETECTED`, `CAMERA_PERMISSION_DENIED`, `CAMERA_DISCONNECTED`) via `@mediapipe/tasks-vision` or fallback detectors.
+- **Browser Interruption Review Policy (`BROWSER_INTERRUPTION_REVIEW_POLICY` in `server/store.ts`):**
+  - Attempts are automatically flagged for **human administrative review** (`PENDING`) when client-reported browser telemetry reaches **3 or more distinct interruption events** (`TAB_HIDDEN` or genuine non-coalesced `WINDOW_BLUR`; `TAB_VISIBLE` and `WINDOW_FOCUS` never increment the count) **OR** **120,000 ms (2 minutes) or more of cumulative client-reported hidden tab duration** derived from `TAB_VISIBLE.metadata.duration_ms` (bounded against reasonable limits and attempt duration; missing duration remains unknown/`null`, never silently `0`).
+  - Overlapping opposite-type `TAB_HIDDEN`/`WINDOW_BLUR` pairs occurring within 150 ms are coalesced as a single distinct interruption.
+  - Unexpected `CAMERA_DISCONNECTED` events on `REQUIRED` camera assessments continue to trigger human review.
 - **Camera Policy Enforcement:** Admins configure each assessment with `OPTIONAL` or `REQUIRED` camera monitoring (`server/assessments.ts`).
-- **Trust Boundary Separation:** Client monitoring events are tagged `CLIENT_OBSERVATION` and never automatically fail attempts, alter grades, verify identity, or block submission.
-- **Admin Integrity Review Queue (`/admin/integrity-reviews`):** Paginated, filterable queue with global status summary cards (independent of active filters) separate from filtered match counts.
-- **Attempt Integrity Timeline (`/admin/integrity-reviews/:attemptId`):** Read-only timeline merging `SERVER_AUTHORITATIVE` lifecycle milestones with `CLIENT_OBSERVATION` signals, signal summaries, and immutable `audit_history`, without displaying candidate answers, scoring keys, or evaluator feedback.
+- **Trust Boundary Separation:** Client monitoring events and reported durations are tagged `CLIENT_OBSERVATION` (informational/estimated signals only). They never automatically fail attempts, alter grades, verify identity, or block submission; a human administrator must review and decide every flagged attempt.
+- **Admin Integrity Review Queue (`/admin/integrity-reviews`):** Paginated, filterable queue with global status summary cards, browser interruption count, reported/estimated hidden duration, and review trigger reason.
+- **Attempt Integrity Timeline & Decisions (`/admin/integrity-reviews/:attemptId`):** Merges `SERVER_AUTHORITATIVE` lifecycle milestones with `CLIENT_OBSERVATION` signals, camera and browser interruption summaries, immutable `audit_history`, and audited human review decision controls (`UNDER_REVIEW`, `CLEARED`, `WARNING_ISSUED`, `VIOLATION_CONFIRMED`) with required rationale validation. Subsequent telemetry never overwrites finalized decisions or audit records.
+- **Candidate Outcomes & Appeals (`server/integrityAppeals.ts`):** Candidates can view sanitized review outcomes (no raw telemetry, counts, trigger reasons, internal rationale, or audit logs) and submit one appeal for eligible finalized decisions. Admins manage appeals in `/admin/integrity-appeals` with full audit history.
 
 ---
 
@@ -56,8 +61,9 @@
 │   ├── auth.ts                # JWT auth, refresh rotation, revocation, RBAC middleware
 │   ├── candidate.ts           # Candidate profile & self-reported skills API
 │   ├── assessments.ts         # Admin authoring & candidate attempt/response/submit API
-│   ├── integrity.ts           # Authenticated client integrity event ingestion & validation
-│   ├── integrityReview.ts     # Admin integrity review queue & attempt timeline API
+│   ├── integrity.ts           # Authenticated client integrity event ingestion, validation & review triggers
+│   ├── integrityReview.ts     # Admin integrity review queue, timeline, decisions & candidate-safe status API
+│   ├── integrityAppeals.ts    # Candidate appeal submission & admin appeal resolution API
 │   ├── evaluations.ts         # Admin rubric evaluation & skill evidence generation
 │   ├── passport.ts            # Candidate Skill Passport API
 │   ├── employers.ts           # Employer talent discovery, shortlist & passport API
@@ -126,7 +132,7 @@ npm run start
 
 ## Known Limitations
 
-- **In-Memory Persistence Only:** All records (users, profiles, assessments, attempts, submissions, skill evidence, integrity events, review records, and revoked tokens) are stored in memory inside `server/store.ts` and are **lost whenever the server restarts**. Data is not shared across multiple server instances.
+- **In-Memory Persistence Only:** All records (users, profiles, assessments, attempts, submissions, skill evidence, integrity events, review records, appeals, audit logs, and revoked tokens) are stored in memory inside `server/store.ts` and are **lost whenever the server restarts**. Data is not shared across multiple server instances.
 - **No Database Integration:** This demo repository does not connect to PostgreSQL, Firestore, or another external database.
-- **Read-Only Integrity Review UI:** Administrators can inspect flagged attempts, signal summaries, timelines, and audit logs, while interactive review decision controls and candidate notifications/appeals are out of scope for the current build.
+- **Observational Browser Telemetry:** Browser tab/focus events and hidden durations are client-reported estimates (`CLIENT_OBSERVATION`) and can be affected by browser behavior, extensions, or device sleep; they are never proof of misconduct and always require human review.
 - **Opportunities Module:** Job/opportunity posting and matching workflows (`frontend/src/features/opportunities/`) are not implemented in this repository.

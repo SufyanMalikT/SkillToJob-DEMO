@@ -199,6 +199,21 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
       disconnect_count: 1,
       permission_denied_count: 1,
     },
+    browser_interruption_summary: {
+      interruption_count: 1,
+      reported_hidden_duration_ms: 12000,
+      reported_hidden_duration_is_estimated: true,
+      unknown_hidden_duration_events: 0,
+      first_interrupted_at: '2026-12-08T10:05:00Z',
+      latest_interrupted_at: '2026-12-08T10:05:00Z',
+      trigger_reason: 'Camera signal interrupted during required monitoring session',
+      policy_thresholds: {
+        min_interruption_count: 3,
+        min_reported_hidden_duration_ms: 120000,
+        duplicate_coalesce_window_ms: 150,
+      },
+      trust_level: 'CLIENT_OBSERVATION',
+    },
     event_counts: {
       total: 4,
       by_category: { BROWSER: 2, CAMERA: 2 },
@@ -468,6 +483,19 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
     expect(within(summaryRegion).getByText('Permission Denied')).toBeInTheDocument();
     expect(within(summaryRegion).getByText('Recorded Signal Types Breakdown')).toBeInTheDocument();
 
+    const browserSummary = screen.getByTestId('browser-interruption-summary');
+    expect(within(browserSummary).getByText('Browser Interruption Summary')).toBeInTheDocument();
+    expect(within(browserSummary).getByText('CLIENT_OBSERVATION')).toBeInTheDocument();
+    expect(within(browserSummary).getByText('Distinct Interruptions')).toBeInTheDocument();
+    expect(within(browserSummary).getByText('Reported Hidden Duration (Est.)')).toBeInTheDocument();
+    expect(within(browserSummary).getByText('12.0s')).toBeInTheDocument();
+    expect(within(browserSummary).getByText('Review threshold: 3')).toBeInTheDocument();
+    expect(
+      within(browserSummary).getByText(
+        /Camera signal interrupted during required monitoring session/i,
+      ),
+    ).toBeInTheDocument();
+
     // Chronological timeline merged in ascending order:
     // 10:00 ATTEMPT_STARTED -> 10:05 TAB_HIDDEN -> 10:05:12 TAB_VISIBLE ->
     // 10:15 CAMERA_DISCONNECTED -> 10:18 CAMERA_PERMISSION_DENIED ->
@@ -558,6 +586,16 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
         disconnect_count: 0,
         permission_denied_count: 0,
       },
+      browser_interruption_summary: {
+        interruption_count: 0,
+        reported_hidden_duration_ms: null,
+        reported_hidden_duration_is_estimated: true,
+        unknown_hidden_duration_events: 1,
+        first_interrupted_at: null,
+        latest_interrupted_at: null,
+        trigger_reason: null,
+        trust_level: 'CLIENT_OBSERVATION',
+      },
       event_counts: {
         total: 0,
         by_category: { BROWSER: 0, CAMERA: 0 },
@@ -580,6 +618,8 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
 
     await screen.findByRole('heading', { name: 'Attempt Overview' });
 
+    expect(screen.getByText('Unknown (not reported)')).toBeInTheDocument();
+    expect(screen.getByText('1 return event omitted duration')).toBeInTheDocument();
     expect(
       screen.getByText('No client monitoring signals were recorded for this attempt.'),
     ).toBeInTheDocument();

@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
+  BROWSER_INTERRUPTION_REVIEW_POLICY,
   findIntegrityReviewByAttemptId,
   getIntegrityEventsForAttempt,
   getIntegrityReviewAuditLogsForAttempt,
@@ -83,6 +84,18 @@ function resolveAttemptStatus(attempt: AssessmentAttemptRecord, nowMs: number): 
     }
   }
   return attempt.status;
+}
+
+function computeAttemptMaxDurationMs(attempt?: AssessmentAttemptRecord): number | null {
+  if (!attempt) {
+    return null;
+  }
+  const startedMs = Date.parse(attempt.started_at);
+  const expiresMs = Date.parse(attempt.expires_at);
+  if (Number.isNaN(startedMs) || Number.isNaN(expiresMs) || expiresMs <= startedMs) {
+    return null;
+  }
+  return expiresMs - startedMs;
 }
 
 function findAttemptSubmission(attemptId: string): SubmissionRecord | undefined {
@@ -440,6 +453,7 @@ integrityReviewRouter.get(
         events,
         attempt?.camera_interrupted_at ?? review.summary.first_camera_interrupted_at ?? null,
         review.summary.trigger_reason,
+        { maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt) },
       );
 
       matched.push({
@@ -517,6 +531,16 @@ integrityReviewRouter.get(
         by_type: { ...item.eventSummary.event_counts_by_type },
       },
       first_camera_interrupted_at: item.eventSummary.first_camera_interrupted_at,
+      trigger_reason: item.eventSummary.trigger_reason,
+      browser_interruption_summary: {
+        interruption_count: item.eventSummary.browser_interruption_count,
+        reported_hidden_duration_ms: item.eventSummary.reported_hidden_duration_ms,
+        reported_hidden_duration_is_estimated: true,
+        unknown_hidden_duration_events: item.eventSummary.unknown_hidden_duration_events,
+        first_interrupted_at: item.eventSummary.first_browser_interrupted_at,
+        latest_interrupted_at: item.eventSummary.latest_browser_interrupted_at,
+        trust_level: 'CLIENT_OBSERVATION' as const,
+      },
       latest_decision_at: item.review.latest_decision_at,
       reviewer_id: item.review.reviewer_id,
       created_at: item.review.created_at,
@@ -597,6 +621,7 @@ integrityReviewRouter.get(
       events,
       attempt.camera_interrupted_at ?? review?.summary.first_camera_interrupted_at ?? null,
       review?.summary.trigger_reason ?? null,
+      { maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt) },
     );
 
     let latestInterruptedAt: string | null = null;
@@ -720,6 +745,23 @@ integrityReviewRouter.get(
         latest_interrupted_at: latestInterruptedAt,
         disconnect_count: eventSummary.event_counts_by_type.CAMERA_DISCONNECTED,
         permission_denied_count: eventSummary.event_counts_by_type.CAMERA_PERMISSION_DENIED,
+      },
+      browser_interruption_summary: {
+        interruption_count: eventSummary.browser_interruption_count,
+        reported_hidden_duration_ms: eventSummary.reported_hidden_duration_ms,
+        reported_hidden_duration_is_estimated: true,
+        unknown_hidden_duration_events: eventSummary.unknown_hidden_duration_events,
+        first_interrupted_at: eventSummary.first_browser_interrupted_at,
+        latest_interrupted_at: eventSummary.latest_browser_interrupted_at,
+        trigger_reason: eventSummary.trigger_reason,
+        policy_thresholds: {
+          min_interruption_count: BROWSER_INTERRUPTION_REVIEW_POLICY.minInterruptionCount,
+          min_reported_hidden_duration_ms:
+            BROWSER_INTERRUPTION_REVIEW_POLICY.minReportedHiddenDurationMs,
+          duplicate_coalesce_window_ms:
+            BROWSER_INTERRUPTION_REVIEW_POLICY.duplicateCoalesceWindowMs,
+        },
+        trust_level: 'CLIENT_OBSERVATION' as const,
       },
       event_counts: {
         total: eventSummary.total_events,

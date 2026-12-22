@@ -118,6 +118,16 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
       }),
     },
     first_camera_interrupted_at: '2026-12-08T10:15:00Z',
+    trigger_reason: 'Client reported 3 browser interruption events during the attempt (threshold: 3).',
+    browser_interruption_summary: {
+      interruption_count: 3,
+      reported_hidden_duration_ms: 14500,
+      reported_hidden_duration_is_estimated: true,
+      unknown_hidden_duration_events: 0,
+      first_interrupted_at: '2026-12-08T10:05:00Z',
+      latest_interrupted_at: '2026-12-08T10:14:00Z',
+      trust_level: 'CLIENT_OBSERVATION',
+    },
     latest_decision_at: null,
     reviewer_id: 'confidential-internal-reviewer-id',
     created_at: '2026-12-08T10:15:00Z',
@@ -317,6 +327,12 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
     expect(within(rows[1]).getByText('Monitoring signal recorded')).toBeInTheDocument();
     expect(rows[1].textContent).toContain('Browser: 1 · Camera: 2 · Total: 3');
     expect(within(rows[1]).getByText(/First interruption:/i)).toBeInTheDocument();
+    expect(rows[1].textContent).toContain('Tab/focus interruptions: 3 · Reported hidden: 14.5s');
+    expect(
+      within(rows[1]).getByText(
+        /Trigger: Client reported 3 browser interruption events during the attempt \(threshold: 3\)\./i,
+      ),
+    ).toBeInTheDocument();
     expect(within(rows[1]).getByText('Submitted')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Pending evaluation')).toBeInTheDocument();
     expect(within(rows[1]).getByText('CLIENT_OBSERVATION')).toBeInTheDocument();

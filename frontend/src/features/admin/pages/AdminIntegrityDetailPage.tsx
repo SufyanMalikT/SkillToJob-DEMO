@@ -952,6 +952,85 @@ export function AdminIntegrityDetailPage() {
               </p>
             )}
 
+            {data.browser_interruption_summary && (
+              <div
+                className="mt-4 rounded-md border border-line-subtle bg-subtle p-4"
+                data-testid="browser-interruption-summary"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-mono text-[11px] font-semibold text-ink-primary uppercase">
+                    Browser Interruption Summary
+                  </h3>
+                  <Badge variant="self-reported">CLIENT_OBSERVATION</Badge>
+                </div>
+                <dl className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                      Distinct Interruptions
+                    </dt>
+                    <dd className="mt-1 font-mono text-sm font-semibold text-ink-primary tabular-nums">
+                      {data.browser_interruption_summary.interruption_count}
+                    </dd>
+                    {data.browser_interruption_summary.policy_thresholds && (
+                      <dd className="mt-0.5 text-[11px] text-ink-muted">
+                        Review threshold:{' '}
+                        {data.browser_interruption_summary.policy_thresholds.min_interruption_count}
+                      </dd>
+                    )}
+                  </div>
+
+                  <div>
+                    <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                      Reported Hidden Duration (Est.)
+                    </dt>
+                    <dd className="mt-1 font-mono text-sm font-semibold text-ink-primary tabular-nums">
+                      {data.browser_interruption_summary.reported_hidden_duration_ms !== null
+                        ? formatDurationMs(
+                            data.browser_interruption_summary.reported_hidden_duration_ms,
+                          )
+                        : 'Unknown (not reported)'}
+                    </dd>
+                    <dd className="mt-0.5 text-[11px] text-ink-muted">
+                      {data.browser_interruption_summary.unknown_hidden_duration_events > 0
+                        ? `${data.browser_interruption_summary.unknown_hidden_duration_events} return event${data.browser_interruption_summary.unknown_hidden_duration_events === 1 ? '' : 's'} omitted duration`
+                        : 'Estimated from client-reported tab returns'}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                      First Browser Interruption
+                    </dt>
+                    <dd className="mt-1 font-mono text-xs text-ink-primary tabular-nums">
+                      {data.browser_interruption_summary.first_interrupted_at
+                        ? formatDateTime(data.browser_interruption_summary.first_interrupted_at)
+                        : 'None recorded'}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                      Latest Browser Interruption
+                    </dt>
+                    <dd className="mt-1 font-mono text-xs text-ink-primary tabular-nums">
+                      {data.browser_interruption_summary.latest_interrupted_at
+                        ? formatDateTime(data.browser_interruption_summary.latest_interrupted_at)
+                        : 'None recorded'}
+                    </dd>
+                  </div>
+                </dl>
+
+                {(data.browser_interruption_summary.trigger_reason ??
+                  data.review?.summary.trigger_reason) && (
+                  <p className="mt-3 border-t border-line-subtle pt-2.5 text-xs text-ink-secondary">
+                    <span className="font-semibold text-ink-primary">Trigger reason:</span>{' '}
+                    {data.browser_interruption_summary.trigger_reason ??
+                      data.review?.summary.trigger_reason}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="mt-4 border-t border-line-subtle pt-4">
               <h3 className="font-mono text-[11px] font-medium text-ink-muted uppercase">
                 Recorded Signal Types Breakdown
