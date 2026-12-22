@@ -4,7 +4,9 @@ import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
   calculatePercentage,
+  ensureIntegrityReviewForAttempt,
   expireStaleAttempts,
+  findIntegrityReviewByAttemptId,
   getSubmissionDisclosureState,
   hasMetPassingThreshold,
   nowIso,
@@ -1700,6 +1702,10 @@ assessmentsRouter.post(
       };
 
       store.submissions.set(submission.id, submission);
+
+      if (attempt.integrity_review_required || findIntegrityReviewByAttemptId(attempt.id)) {
+        ensureIntegrityReviewForAttempt(attempt, { recordedAt: ts });
+      }
 
       reconcileAssessmentEvidence(candidateId, assessment.id, ts);
 

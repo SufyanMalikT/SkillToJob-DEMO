@@ -1,5 +1,32 @@
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import {
+  analyzeCameraIntelligence,
+  CAMERA_INTELLIGENCE_REVIEW_POLICY,
+  evaluateCameraIntelligencePolicy,
+  validateCameraIntelligencePolicy,
+  type CameraActivePattern,
+  type CameraIntelligencePolicy,
+  type CameraIntelligencePolicyEvaluation,
+  type CameraIntelligenceSummary,
+  type CameraMultipleFacesStats,
+  type CameraPatternStats,
+  type CameraPatternType,
+} from './cameraIntelligence.ts';
+
+export {
+  analyzeCameraIntelligence,
+  CAMERA_INTELLIGENCE_REVIEW_POLICY,
+  evaluateCameraIntelligencePolicy,
+  validateCameraIntelligencePolicy,
+  type CameraActivePattern,
+  type CameraIntelligencePolicy,
+  type CameraIntelligencePolicyEvaluation,
+  type CameraIntelligenceSummary,
+  type CameraMultipleFacesStats,
+  type CameraPatternStats,
+  type CameraPatternType,
+};
 
 export type UserRole = 'CANDIDATE' | 'EMPLOYER' | 'ADMIN';
 export type ProfileVisibility = 'PUBLIC' | 'EMPLOYERS_ONLY' | 'PRIVATE';
@@ -91,6 +118,7 @@ export interface IntegrityReviewSummary {
   unknown_hidden_duration_events: number;
   first_browser_interrupted_at: string | null;
   latest_browser_interrupted_at: string | null;
+  camera_intelligence_summary?: CameraIntelligenceSummary;
 }
 
 export interface IntegrityReviewRecord {
@@ -530,7 +558,11 @@ export function summarizeAttemptIntegrityEvents(
   events: AttemptIntegrityEventRecord[],
   firstCameraInterruptedAt: string | null = null,
   triggerReason: string | null = null,
-  options?: { maxAttemptDurationMs?: number | null },
+  options?: {
+    maxAttemptDurationMs?: number | null;
+    cameraPolicy?: CameraPolicy;
+    attemptStatus?: AttemptStatus | null;
+  },
 ): IntegrityReviewSummary {
   const byType = createEmptyIntegrityEventCountsByType();
   let browserEvents = 0;
@@ -613,6 +645,12 @@ export function summarizeAttemptIntegrityEvents(
       ? Math.min(reportedHiddenDurationSum, effectiveMaxDurationMs)
       : null;
 
+  const cameraIntelligenceSummary = analyzeCameraIntelligence(events, {
+    cameraPolicy: options?.cameraPolicy ?? 'OPTIONAL',
+    attemptStatus: options?.attemptStatus ?? null,
+    maxAttemptDurationMs: options?.maxAttemptDurationMs ?? null,
+  });
+
   return {
     total_events: events.length,
     browser_events: browserEvents,
@@ -627,6 +665,7 @@ export function summarizeAttemptIntegrityEvents(
     unknown_hidden_duration_events: unknownHiddenDurationEvents,
     first_browser_interrupted_at: firstBrowserInterruptedAt,
     latest_browser_interrupted_at: latestBrowserInterruptedAt,
+    camera_intelligence_summary: cameraIntelligenceSummary,
   };
 }
 
@@ -767,10 +806,21 @@ export function ensureIntegrityReviewForAttempt(
     }
   }
 
+  const resolvedTriggerReason = options?.triggerReason?.trim() || null;
+
   if (existing) {
     // Preserve finalized integrity review outcomes, timestamps, trigger reasons, and audit logs verbatim.
     if (isFinalIntegrityReviewStatus(existing.status)) {
       return existing;
+    }
+
+    let mergedTriggerReason = existing.summary.trigger_reason ?? resolvedTriggerReason ?? null;
+    if (
+      existing.summary.trigger_reason &&
+      resolvedTriggerReason &&
+      !existing.summary.trigger_reason.includes(resolvedTriggerReason)
+    ) {
+      mergedTriggerReason = `${existing.summary.trigger_reason} ${resolvedTriggerReason}`;
     }
 
     existing.camera_policy = cameraPolicy;
@@ -778,8 +828,12 @@ export function ensureIntegrityReviewForAttempt(
     existing.summary = summarizeAttemptIntegrityEvents(
       events,
       attempt.camera_interrupted_at ?? existing.summary.first_camera_interrupted_at ?? null,
-      existing.summary.trigger_reason ?? options?.triggerReason ?? null,
-      { maxAttemptDurationMs },
+      mergedTriggerReason,
+      {
+        maxAttemptDurationMs,
+        cameraPolicy,
+        attemptStatus: attempt.status,
+      },
     );
     return existing;
   }
@@ -789,7 +843,7 @@ export function ensureIntegrityReviewForAttempt(
   }
 
   const triggerReason =
-    options?.triggerReason ?? 'Flagged for integrity review based on attempt monitoring policy.';
+    resolvedTriggerReason ?? 'Flagged for integrity review based on attempt monitoring policy.';
   const review: IntegrityReviewRecord = {
     id: randomUUID(),
     attempt_id: attempt.id,
@@ -805,7 +859,11 @@ export function ensureIntegrityReviewForAttempt(
       events,
       attempt.camera_interrupted_at ?? null,
       triggerReason,
-      { maxAttemptDurationMs },
+      {
+        maxAttemptDurationMs,
+        cameraPolicy,
+        attemptStatus: attempt.status,
+      },
     ),
   };
   store.integrityReviews.set(review.id, review);
@@ -1281,6 +1339,9 @@ export function expireStaleAttempts(candidateId?: string, assessmentId?: string)
     ) {
       attempt.status = 'EXPIRED';
       attempt.updated_at = ts;
+      if (attempt.integrity_review_required || findIntegrityReviewByAttemptId(attempt.id)) {
+        ensureIntegrityReviewForAttempt(attempt, { recordedAt: ts });
+      }
       affectedPairs.set(`${attempt.candidateId}:${attempt.assessmentId}`, {
         candidateId: attempt.candidateId,
         assessmentId: attempt.assessmentId,

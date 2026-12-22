@@ -886,6 +886,68 @@ export function AdminIntegrityReviewsPage() {
                                 </span>
                               </p>
                             )}
+                            {item.camera_intelligence_summary &&
+                              (item.camera_intelligence_summary.face_absence.observation_count > 0 ||
+                                item.camera_intelligence_summary.multiple_faces.observation_count >
+                                  0) && (
+                                <div className="mt-1 space-y-0.5 text-xs text-ink-secondary">
+                                  {item.camera_intelligence_summary.face_absence.observation_count >
+                                    0 && (
+                                    <p>
+                                      Face absence:{' '}
+                                      <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                        {
+                                          item.camera_intelligence_summary.face_absence
+                                            .observation_count
+                                        }{' '}
+                                        obs
+                                      </span>
+                                      <span aria-hidden="true"> · </span>
+                                      Duration:{' '}
+                                      <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                        {formatEstimatedDurationMs(
+                                          item.camera_intelligence_summary.face_absence
+                                            .measured_duration_ms,
+                                        )}
+                                      </span>
+                                      {item.camera_intelligence_summary.face_absence.recovered && (
+                                        <>
+                                          <span aria-hidden="true"> · </span>
+                                          <span>Recovered</span>
+                                        </>
+                                      )}
+                                    </p>
+                                  )}
+                                  {item.camera_intelligence_summary.multiple_faces
+                                    .observation_count > 0 && (
+                                    <p>
+                                      Multiple faces:{' '}
+                                      <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                        {
+                                          item.camera_intelligence_summary.multiple_faces
+                                            .observation_count
+                                        }{' '}
+                                        obs
+                                      </span>
+                                      <span aria-hidden="true"> · </span>
+                                      Duration:{' '}
+                                      <span className="font-mono font-medium text-ink-primary tabular-nums">
+                                        {formatEstimatedDurationMs(
+                                          item.camera_intelligence_summary.multiple_faces
+                                            .measured_duration_ms,
+                                        )}
+                                      </span>
+                                      {item.camera_intelligence_summary.multiple_faces
+                                        .recovered && (
+                                        <>
+                                          <span aria-hidden="true"> · </span>
+                                          <span>Recovered</span>
+                                        </>
+                                      )}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
                             <p className="mt-1 text-xs text-ink-secondary">
                               {item.first_camera_interrupted_at ? (
                                 <>

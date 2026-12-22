@@ -449,17 +449,22 @@ integrityReviewRouter.get(
         }
       }
 
+      const resolvedAttemptStatus = attempt ? resolveAttemptStatus(attempt, nowMs) : null;
       const eventSummary = summarizeAttemptIntegrityEvents(
         events,
         attempt?.camera_interrupted_at ?? review.summary.first_camera_interrupted_at ?? null,
         review.summary.trigger_reason,
-        { maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt) },
+        {
+          maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt),
+          cameraPolicy: effectiveCameraPolicy,
+          attemptStatus: resolvedAttemptStatus,
+        },
       );
 
       matched.push({
         review,
         attempt,
-        resolvedAttemptStatus: attempt ? resolveAttemptStatus(attempt, nowMs) : null,
+        resolvedAttemptStatus,
         candidateUser,
         assessment,
         submission: findAttemptSubmission(review.attempt_id),
@@ -541,6 +546,7 @@ integrityReviewRouter.get(
         latest_interrupted_at: item.eventSummary.latest_browser_interrupted_at,
         trust_level: 'CLIENT_OBSERVATION' as const,
       },
+      camera_intelligence_summary: item.eventSummary.camera_intelligence_summary ?? null,
       latest_decision_at: item.review.latest_decision_at,
       reviewer_id: item.review.reviewer_id,
       created_at: item.review.created_at,
@@ -621,7 +627,11 @@ integrityReviewRouter.get(
       events,
       attempt.camera_interrupted_at ?? review?.summary.first_camera_interrupted_at ?? null,
       review?.summary.trigger_reason ?? null,
-      { maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt) },
+      {
+        maxAttemptDurationMs: computeAttemptMaxDurationMs(attempt),
+        cameraPolicy,
+        attemptStatus: resolvedStatus,
+      },
     );
 
     let latestInterruptedAt: string | null = null;
@@ -763,6 +773,7 @@ integrityReviewRouter.get(
         },
         trust_level: 'CLIENT_OBSERVATION' as const,
       },
+      camera_intelligence_summary: eventSummary.camera_intelligence_summary ?? null,
       event_counts: {
         total: eventSummary.total_events,
         by_category: {

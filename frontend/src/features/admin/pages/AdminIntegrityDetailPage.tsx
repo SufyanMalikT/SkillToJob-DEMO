@@ -1031,6 +1031,204 @@ export function AdminIntegrityDetailPage() {
               </div>
             )}
 
+            {data.camera_intelligence_summary &&
+              (data.camera_intelligence_summary.face_absence.observation_count > 0 ||
+                data.camera_intelligence_summary.multiple_faces.observation_count > 0 ||
+                data.camera_intelligence_summary.detected_patterns.length > 0) && (
+                <div
+                  className="mt-4 rounded-md border border-line-subtle bg-subtle p-4"
+                  data-testid="camera-intelligence-summary"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-mono text-[11px] font-semibold text-ink-primary uppercase">
+                        Camera Pattern Summary
+                      </h3>
+                      {data.camera_intelligence_summary.active_pattern && (
+                        <Badge variant="accent">
+                          Active:{' '}
+                          {data.camera_intelligence_summary.active_pattern === 'FACE_ABSENCE'
+                            ? 'Face Absence'
+                            : 'Multiple Faces'}
+                        </Badge>
+                      )}
+                    </div>
+                    <Badge variant="self-reported">CLIENT_OBSERVATION</Badge>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <div className="rounded-md border border-line-subtle bg-surface p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-ink-primary">
+                          Face Absence (FACE_NOT_DETECTED)
+                        </span>
+                        <Badge
+                          variant={
+                            data.camera_intelligence_summary.face_absence.threshold_met
+                              ? 'accent'
+                              : data.camera_intelligence_summary.face_absence.recovered
+                                ? 'verified'
+                                : 'neutral'
+                          }
+                        >
+                          {data.camera_intelligence_summary.face_absence.threshold_met
+                            ? 'Policy threshold met'
+                            : data.camera_intelligence_summary.face_absence.recovered
+                              ? 'Recovered'
+                              : data.camera_intelligence_summary.face_absence.observation_count > 0
+                                ? 'Observation only'
+                                : 'None'}
+                        </Badge>
+                      </div>
+                      <dl className="mt-2.5 grid grid-cols-2 gap-3">
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Observations / Streak
+                          </dt>
+                          <dd className="mt-0.5 font-mono font-semibold text-ink-primary tabular-nums">
+                            {data.camera_intelligence_summary.face_absence.observation_count} total
+                            {' · '}
+                            {
+                              data.camera_intelligence_summary.face_absence
+                                .max_consecutive_observations
+                            }{' '}
+                            max streak
+                          </dd>
+                          <dd className="mt-0.5 text-[11px] text-ink-muted">
+                            Threshold:{' '}
+                            {
+                              data.camera_intelligence_summary.policy_thresholds
+                                .min_consecutive_absence_observations
+                            }{' '}
+                            consecutive or{' '}
+                            {formatDurationMs(
+                              data.camera_intelligence_summary.policy_thresholds
+                                .min_sustained_absence_duration_ms,
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Measured Absence Duration
+                          </dt>
+                          <dd className="mt-0.5 font-mono font-semibold text-ink-primary tabular-nums">
+                            {data.camera_intelligence_summary.face_absence.measured_duration_ms !==
+                            null
+                              ? formatDurationMs(
+                                  data.camera_intelligence_summary.face_absence
+                                    .measured_duration_ms,
+                                )
+                              : 'Unknown (not reported)'}
+                          </dd>
+                          <dd className="mt-0.5 text-[11px] text-ink-muted">
+                            {data.camera_intelligence_summary.face_absence.recovered &&
+                            data.camera_intelligence_summary.face_absence.recovered_at
+                              ? `Recovered at ${formatDateTime(
+                                  data.camera_intelligence_summary.face_absence.recovered_at,
+                                )}`
+                              : data.camera_intelligence_summary.face_absence
+                                    .unknown_duration_episodes > 0
+                                ? `${data.camera_intelligence_summary.face_absence.unknown_duration_episodes} episode(s) without duration`
+                                : 'No recovery event recorded'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="rounded-md border border-line-subtle bg-surface p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-ink-primary">
+                          Multiple Faces (MULTIPLE_FACES_DETECTED)
+                        </span>
+                        <Badge
+                          variant={
+                            data.camera_intelligence_summary.multiple_faces.threshold_met
+                              ? 'accent'
+                              : data.camera_intelligence_summary.multiple_faces.recovered
+                                ? 'verified'
+                                : 'neutral'
+                          }
+                        >
+                          {data.camera_intelligence_summary.multiple_faces.threshold_met
+                            ? 'Policy threshold met'
+                            : data.camera_intelligence_summary.multiple_faces.recovered
+                              ? 'Recovered'
+                              : data.camera_intelligence_summary.multiple_faces.observation_count >
+                                  0
+                                ? 'Observation only'
+                                : 'None'}
+                        </Badge>
+                      </div>
+                      <dl className="mt-2.5 grid grid-cols-2 gap-3">
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Observations / Streak
+                          </dt>
+                          <dd className="mt-0.5 font-mono font-semibold text-ink-primary tabular-nums">
+                            {data.camera_intelligence_summary.multiple_faces.observation_count}{' '}
+                            total ·{' '}
+                            {
+                              data.camera_intelligence_summary.multiple_faces
+                                .max_consecutive_observations
+                            }{' '}
+                            max streak
+                          </dd>
+                          <dd className="mt-0.5 text-[11px] text-ink-muted">
+                            Threshold:{' '}
+                            {
+                              data.camera_intelligence_summary.policy_thresholds
+                                .min_multiple_face_observations
+                            }{' '}
+                            obs or{' '}
+                            {formatDurationMs(
+                              data.camera_intelligence_summary.policy_thresholds
+                                .min_sustained_multiple_face_duration_ms,
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[11px] text-ink-muted uppercase">
+                            Measured Duration / Max Faces
+                          </dt>
+                          <dd className="mt-0.5 font-mono font-semibold text-ink-primary tabular-nums">
+                            {data.camera_intelligence_summary.multiple_faces
+                              .measured_duration_ms !== null
+                              ? formatDurationMs(
+                                  data.camera_intelligence_summary.multiple_faces
+                                    .measured_duration_ms,
+                                )
+                              : 'Unknown (not reported)'}
+                            {data.camera_intelligence_summary.multiple_faces
+                              .max_face_count_observed !== null &&
+                              ` · Max ${data.camera_intelligence_summary.multiple_faces.max_face_count_observed} faces`}
+                          </dd>
+                          <dd className="mt-0.5 text-[11px] text-ink-muted">
+                            {data.camera_intelligence_summary.multiple_faces.recovered &&
+                            data.camera_intelligence_summary.multiple_faces.recovered_at
+                              ? `Recovered at ${formatDateTime(
+                                  data.camera_intelligence_summary.multiple_faces.recovered_at,
+                                )}`
+                              : data.camera_intelligence_summary.multiple_faces
+                                    .unknown_duration_episodes > 0
+                                ? `${data.camera_intelligence_summary.multiple_faces.unknown_duration_episodes} episode(s) without duration`
+                                : 'No recovery event recorded'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </div>
+
+                  {data.camera_intelligence_summary.trigger_reason && (
+                    <p className="mt-3 border-t border-line-subtle pt-2.5 text-xs text-ink-secondary">
+                      <span className="font-semibold text-ink-primary">
+                        Camera pattern trigger:
+                      </span>{' '}
+                      {data.camera_intelligence_summary.trigger_reason}
+                    </p>
+                  )}
+                </div>
+              )}
+
             <div className="mt-4 border-t border-line-subtle pt-4">
               <h3 className="font-mono text-[11px] font-medium text-ink-muted uppercase">
                 Recorded Signal Types Breakdown

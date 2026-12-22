@@ -1080,4 +1080,73 @@ describe('Admin Attempt Integrity Detail (/admin/integrity-reviews/:attemptId)',
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
+
+  it('11. displays Camera Pattern Summary panel with face absence, multiple faces, unknown durations, and recovery details', async () => {
+    const detailWithCameraPatterns: AdminAttemptIntegrityDetailResponse = {
+      ...populatedDetail,
+      camera_intelligence_summary: {
+        detected_patterns: ['SUSTAINED_FACE_ABSENCE', 'REPEATED_MULTIPLE_FACES'],
+        active_pattern: null,
+        face_absence: {
+          observation_count: 3,
+          max_consecutive_observations: 3,
+          current_consecutive_observations: 0,
+          episode_count: 1,
+          measured_duration_ms: 34_000,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 0,
+          first_observed_at: '2026-12-08T10:02:00Z',
+          latest_observed_at: '2026-12-08T10:02:34Z',
+          recovered_at: '2026-12-08T10:02:36Z',
+          recovered: true,
+          threshold_met: true,
+        },
+        multiple_faces: {
+          observation_count: 3,
+          max_consecutive_observations: 1,
+          current_consecutive_observations: 0,
+          episode_count: 3,
+          measured_duration_ms: null,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 3,
+          max_face_count_observed: 3,
+          first_observed_at: '2026-12-08T10:05:00Z',
+          latest_observed_at: '2026-12-08T10:09:00Z',
+          recovered_at: null,
+          recovered: false,
+          threshold_met: true,
+        },
+        deduplicated_duplicates_count: 0,
+        policy_thresholds: {
+          min_sustained_absence_duration_ms: 30_000,
+          min_consecutive_absence_observations: 3,
+          min_multiple_face_observations: 3,
+          min_consecutive_multiple_face_observations: 3,
+          min_sustained_multiple_face_duration_ms: 15_000,
+          duplicate_event_window_ms: 1000,
+        },
+        trigger_reason:
+          'Client reported sustained face absence (34s measured; threshold: 30s). Client reported 3 multiple-face observations during the attempt (threshold: 3).',
+        trust_level: 'CLIENT_OBSERVATION',
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.endsWith('/v1/admin/attempts/att-required-101/integrity/')) {
+        return jsonResponse(detailWithCameraPatterns);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderAt(['/admin/integrity-reviews/att-required-101']);
+    const panel = await screen.findByTestId('camera-intelligence-summary');
+    expect(within(panel).getByText('Camera Pattern Summary')).toBeInTheDocument();
+    expect(within(panel).getByText('CLIENT_OBSERVATION')).toBeInTheDocument();
+    expect(within(panel).getByText(/3 total · 3 max streak/i)).toBeInTheDocument();
+    expect(within(panel).getByText('34.0s')).toBeInTheDocument();
+    expect(within(panel).getByText(/Unknown \(not reported\) · Max 3 faces/i)).toBeInTheDocument();
+    expect(within(panel).getByText(/Camera pattern trigger:/i)).toBeInTheDocument();
+  });
 });

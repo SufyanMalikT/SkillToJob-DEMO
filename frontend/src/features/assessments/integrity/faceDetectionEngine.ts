@@ -111,6 +111,13 @@ export async function createDefaultFaceDetector(): Promise<FaceDetectorInstance>
     }
 
     const nativeDetector = new NativeDetector({ fastMode: true, maxDetectedFaces: 5 });
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const probeCanvas = document.createElement('canvas');
+      probeCanvas.width = 16;
+      probeCanvas.height = 16;
+      await nativeDetector.detect(probeCanvas as unknown as HTMLVideoElement);
+    }
+
     return {
       backend: 'native',
       detect: async (video: HTMLVideoElement) => {

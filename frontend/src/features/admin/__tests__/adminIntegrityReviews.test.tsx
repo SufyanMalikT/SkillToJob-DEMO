@@ -571,4 +571,70 @@ describe('Admin Integrity Review Queue (/admin/integrity-reviews)', () => {
     );
     expect(requestedUrls[requestedUrls.length - 1]).toContain('page=1');
   });
+
+  it('6. displays camera face absence and multiple-face pattern indicators when camera_intelligence_summary is present', async () => {
+    const withCameraIntelligence: AdminIntegrityReviewQueueItem = {
+      ...pendingRequiredReview,
+      camera_intelligence_summary: {
+        detected_patterns: ['SUSTAINED_FACE_ABSENCE', 'REPEATED_MULTIPLE_FACES'],
+        active_pattern: null,
+        face_absence: {
+          observation_count: 3,
+          max_consecutive_observations: 3,
+          current_consecutive_observations: 0,
+          episode_count: 1,
+          measured_duration_ms: 34_000,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 0,
+          first_observed_at: '2026-12-08T10:02:00Z',
+          latest_observed_at: '2026-12-08T10:02:34Z',
+          recovered_at: '2026-12-08T10:02:36Z',
+          recovered: true,
+          threshold_met: true,
+        },
+        multiple_faces: {
+          observation_count: 3,
+          max_consecutive_observations: 1,
+          current_consecutive_observations: 0,
+          episode_count: 3,
+          measured_duration_ms: null,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 3,
+          max_face_count_observed: 2,
+          first_observed_at: '2026-12-08T10:05:00Z',
+          latest_observed_at: '2026-12-08T10:09:00Z',
+          recovered_at: '2026-12-08T10:09:04Z',
+          recovered: true,
+          threshold_met: true,
+        },
+        deduplicated_duplicates_count: 1,
+        policy_thresholds: {
+          min_sustained_absence_duration_ms: 30_000,
+          min_consecutive_absence_observations: 3,
+          min_multiple_face_observations: 3,
+          min_consecutive_multiple_face_observations: 3,
+          min_sustained_multiple_face_duration_ms: 15_000,
+          duplicate_event_window_ms: 1000,
+        },
+        trigger_reason: 'Client reported sustained face absence.',
+        trust_level: 'CLIENT_OBSERVATION',
+      },
+    };
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/me/')) return jsonResponse(currentAdmin);
+      if (url.includes('/v1/admin/integrity-reviews/')) {
+        return jsonResponse(buildListResponse([withCameraIntelligence]));
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    renderIntegrityReviews();
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText(/Face absence:/i)).toBeInTheDocument();
+    expect(within(table).getByText('34.0s')).toBeInTheDocument();
+    expect(within(table).getByText(/Multiple faces:/i)).toBeInTheDocument();
+    expect(within(table).getByText('Unknown')).toBeInTheDocument();
+  });
 });

@@ -768,6 +768,50 @@ describe('Admin Assessment Attempt Monitoring (/admin/attempts)', () => {
         disconnect_count: 1,
         permission_denied_count: 0,
       },
+      camera_intelligence_summary: {
+        detected_patterns: ['CAMERA_DISCONNECTED'],
+        active_pattern: null,
+        face_absence: {
+          observation_count: 1,
+          max_consecutive_observations: 1,
+          current_consecutive_observations: 0,
+          episode_count: 1,
+          measured_duration_ms: 4200,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 0,
+          first_observed_at: '2026-12-07T09:15:00Z',
+          latest_observed_at: '2026-12-07T09:15:00Z',
+          recovered_at: null,
+          recovered: false,
+          threshold_met: false,
+        },
+        multiple_faces: {
+          observation_count: 0,
+          max_consecutive_observations: 0,
+          current_consecutive_observations: 0,
+          episode_count: 0,
+          measured_duration_ms: null,
+          duration_is_estimated: true,
+          unknown_duration_episodes: 0,
+          max_face_count_observed: null,
+          first_observed_at: null,
+          latest_observed_at: null,
+          recovered_at: null,
+          recovered: false,
+          threshold_met: false,
+        },
+        deduplicated_duplicates_count: 0,
+        policy_thresholds: {
+          min_sustained_absence_duration_ms: 30_000,
+          min_consecutive_absence_observations: 3,
+          min_multiple_face_observations: 3,
+          min_consecutive_multiple_face_observations: 3,
+          min_sustained_multiple_face_duration_ms: 15_000,
+          duplicate_event_window_ms: 1000,
+        },
+        trigger_reason: null,
+        trust_level: 'CLIENT_OBSERVATION',
+      },
       event_counts: {
         total: 6,
         by_category: { BROWSER: 4, CAMERA: 2 },
@@ -911,8 +955,10 @@ describe('Admin Assessment Attempt Monitoring (/admin/attempts)', () => {
     expect(within(countsRegion).getByText('1 blur · 1 focus')).toBeInTheDocument();
     expect(within(countsRegion).getByText('4 browser · 2 camera')).toBeInTheDocument();
 
-    // Camera interruption summary
+    // Camera interruption & pattern summary
     expect(within(dialog).getByText('Camera interruption summary')).toBeInTheDocument();
+    expect(within(dialog).getByText('Camera pattern intelligence')).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 obs \(4\.2s\)/i)).toBeInTheDocument();
 
     // Verify chronological ordering & metadata rendering
     const timeline = within(dialog).getByLabelText('Integrity event timeline');

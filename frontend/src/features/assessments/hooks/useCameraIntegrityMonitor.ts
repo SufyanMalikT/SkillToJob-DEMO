@@ -46,11 +46,13 @@ interface UseCameraIntegrityMonitorOptions {
   preflightOnly?: boolean;
   detectionIntervalMs?: number;
   consecutiveSamplesThreshold?: number;
+  sustainedHeartbeatIntervalMs?: number;
   detectorFactory?: FaceDetectorFactory;
 }
 
 const DEFAULT_DETECTION_INTERVAL_MS = 1500;
 const DEFAULT_CONSECUTIVE_SAMPLES_THRESHOLD = 2;
+const DEFAULT_SUSTAINED_HEARTBEAT_INTERVAL_MS = 15_000;
 
 function classifyFaceCondition(faceCount: number): Exclude<FacePresenceCondition, null> {
   if (faceCount <= 0) {
@@ -80,6 +82,7 @@ export function useCameraIntegrityMonitor({
   preflightOnly = false,
   detectionIntervalMs = DEFAULT_DETECTION_INTERVAL_MS,
   consecutiveSamplesThreshold = DEFAULT_CONSECUTIVE_SAMPLES_THRESHOLD,
+  sustainedHeartbeatIntervalMs = DEFAULT_SUSTAINED_HEARTBEAT_INTERVAL_MS,
   detectorFactory = createDefaultFaceDetector,
 }: UseCameraIntegrityMonitorOptions): CameraMonitoringController {
   const [internalStatus, setInternalStatus] = useState<CameraMonitorStatus>('off');
@@ -103,12 +106,33 @@ export function useCameraIntegrityMonitor({
   const pendingConditionRef = useRef<FacePresenceCondition>(null);
   const pendingStreakRef = useRef(0);
   const lastReportedConditionRef = useRef<FacePresenceCondition>(null);
+  const activeAnomalyTimingRef = useRef<{
+    condition: 'NONE' | 'MULTIPLE';
+    startedAtMs: number;
+    lastEmittedAtMs: number;
+  } | null>(null);
 
   useEffect(() => {
     activeRef.current = active;
     attemptIdRef.current = attemptId;
     preflightOnlyRef.current = preflightOnly;
   }, [active, attemptId, preflightOnly]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        // Never bridge local timing across browser suspension / hidden tabs.
+        activeAnomalyTimingRef.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const sendCameraEvent = useCallback(
     (
@@ -169,6 +193,7 @@ export function useCameraIntegrityMonitor({
     pendingConditionRef.current = null;
     pendingStreakRef.current = 0;
     lastReportedConditionRef.current = null;
+    activeAnomalyTimingRef.current = null;
   }, []);
 
   const stopCameraMonitoring = useCallback(() => {
@@ -243,7 +268,35 @@ export function useCameraIntegrityMonitor({
         }
 
         setFaceCondition(nextCondition);
-        if (lastReportedConditionRef.current === nextCondition) {
+        const nowMs = Date.now();
+        const isTabVisible = typeof document === 'undefined' || !document.hidden;
+        const previousCondition = lastReportedConditionRef.current;
+
+        if (previousCondition === nextCondition) {
+          if (
+            (nextCondition === 'NONE' || nextCondition === 'MULTIPLE') &&
+            activeAnomalyTimingRef.current &&
+            activeAnomalyTimingRef.current.condition === nextCondition &&
+            isTabVisible &&
+            sustainedHeartbeatIntervalMs > 0 &&
+            nowMs - activeAnomalyTimingRef.current.lastEmittedAtMs >= sustainedHeartbeatIntervalMs
+          ) {
+            const elapsedMs = Math.max(0, nowMs - activeAnomalyTimingRef.current.startedAtMs);
+            activeAnomalyTimingRef.current.lastEmittedAtMs = nowMs;
+            const heartbeatMetadata: IntegrityEventMetadata = {
+              face_count: result.faceCount,
+              detector_backend: result.backend,
+              duration_ms: elapsedMs,
+            };
+            if (result.confidence !== null) {
+              heartbeatMetadata.confidence = result.confidence;
+            }
+            sendCameraEvent(
+              targetAttemptId,
+              mapConditionToEventType(nextCondition),
+              heartbeatMetadata,
+            );
+          }
           return;
         }
 
@@ -255,14 +308,57 @@ export function useCameraIntegrityMonitor({
         if (result.confidence !== null) {
           metadata.confidence = result.confidence;
         }
+
+        if (nextCondition === 'ONE') {
+          if (
+            (previousCondition === 'NONE' || previousCondition === 'MULTIPLE') &&
+            activeAnomalyTimingRef.current &&
+            activeAnomalyTimingRef.current.condition === previousCondition &&
+            isTabVisible
+          ) {
+            metadata.duration_ms = Math.max(
+              0,
+              nowMs - activeAnomalyTimingRef.current.startedAtMs,
+            );
+          }
+          activeAnomalyTimingRef.current = null;
+        } else {
+          activeAnomalyTimingRef.current = isTabVisible
+            ? {
+                condition: nextCondition,
+                startedAtMs: nowMs,
+                lastEmittedAtMs: nowMs,
+              }
+            : null;
+        }
+
         sendCameraEvent(targetAttemptId, mapConditionToEventType(nextCondition), metadata);
-      } catch {
-        // Skip single-frame detector errors without destabilizing the attempt.
+      } catch (detectErr) {
+        const errName =
+          detectErr && typeof detectErr === 'object' && 'name' in detectErr
+            ? String((detectErr as { name?: unknown }).name)
+            : '';
+        if (errName === 'NotSupportedError') {
+          const failedSeq = ++sessionSeqRef.current;
+          teardownMediaResources();
+          void probeCameraEnvironment().then((env) => {
+            if (!isMountedRef.current || sessionSeqRef.current !== failedSeq) {
+              return;
+            }
+            const code: CameraDiagnosticCode = 'DETECTOR_INITIALIZATION_FAILED';
+            setInternalStatus('unavailable');
+            setDiagnosticCode(code);
+            setDiagnostics(buildCameraDiagnosticFailure(code, env, detectErr));
+            setFaceCondition(null);
+            setStatusDetail(CAMERA_DIAGNOSTIC_MESSAGES[code]);
+          });
+        }
+        // Skip transient single-frame detector errors without destabilizing the attempt.
       } finally {
         detectInFlightRef.current = false;
       }
     },
-    [consecutiveSamplesThreshold, sendCameraEvent],
+    [consecutiveSamplesThreshold, sendCameraEvent, sustainedHeartbeatIntervalMs, teardownMediaResources],
   );
 
   const startCameraMonitoring = useCallback(async () => {

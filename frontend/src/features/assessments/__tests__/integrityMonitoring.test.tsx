@@ -734,6 +734,90 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
     unmount();
   });
 
+  it('tracks recovery duration_ms on FACE_DETECTED, emits sustained heartbeats, and clears timing on hidden tab suspension', async () => {
+    vi.useFakeTimers();
+    const { stream } = createMockMediaStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+    });
+
+    // 1..2: 0 faces -> emits FACE_NOT_DETECTED
+    // 3..6: 0 faces -> sustained heartbeat emitted at 5s elapsed
+    // 7..8: 1 face -> emits FACE_DETECTED with duration_ms
+    // 9..10: 2 faces -> emits MULTIPLE_FACES_DETECTED
+    // Then document.hidden = true invalidates timing before 11..12: 1 face -> FACE_DETECTED omits duration_ms
+    const frameCounts = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1];
+    let frameIndex = 0;
+    const fakeDetector: FaceDetectorInstance = {
+      backend: 'mediapipe',
+      detect: vi.fn(async () => {
+        const count = frameCounts[Math.min(frameIndex, frameCounts.length - 1)];
+        frameIndex += 1;
+        return { faceCount: count, confidence: 0.9, backend: 'mediapipe' as const };
+      }),
+      close: vi.fn(),
+    };
+
+    const { result, unmount } = renderHook(() =>
+      useCameraIntegrityMonitor({
+        attemptId: 'attempt-cam-2',
+        active: true,
+        detectionIntervalMs: 1000,
+        consecutiveSamplesThreshold: 2,
+        sustainedHeartbeatIntervalMs: 3500,
+        detectorFactory: async () => fakeDetector,
+      }),
+    );
+
+    const mockVideoEl = {
+      readyState: 4,
+      srcObject: null as MediaStream | null,
+      play: vi.fn().mockResolvedValue(undefined),
+    } as unknown as HTMLVideoElement;
+    (result.current.videoRef as { current: HTMLVideoElement | null }).current = mockVideoEl;
+
+    await act(async () => {
+      await result.current.startCameraMonitoring();
+    });
+
+    // Advance ticks 2..10
+    for (let i = 0; i < 9; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+
+    // Hide document to verify browser suspension invalidates anomaly timing
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+
+    // Advance ticks 11..12
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+
+    const events = getRecordedEvents();
+    const heartbeatAbsence = events.find(
+      (ev) => ev.event_type === 'FACE_NOT_DETECTED' && typeof ev.metadata?.duration_ms === 'number',
+    );
+    expect(heartbeatAbsence?.metadata?.duration_ms).toBeGreaterThanOrEqual(3500);
+
+    const recoveryEvent = events.find((ev) => ev.event_type === 'FACE_DETECTED');
+    expect(recoveryEvent?.metadata?.duration_ms).toBeGreaterThanOrEqual(5000);
+
+    const postSuspensionRecovery = events[events.length - 1];
+    expect(postSuspensionRecovery.event_type).toBe('FACE_DETECTED');
+    expect(postSuspensionRecovery.metadata?.duration_ms).toBeUndefined();
+
+    unmount();
+  });
+
   it('explains integrity monitoring before start and stops monitoring on submission without interrupting save or submit', async () => {
     const user = userEvent.setup();
     const { stream, videoTrack } = createMockMediaStream();
@@ -1834,5 +1918,82 @@ describe('Camera Permission Diagnostics & Embedded Preview Compatibility', () =>
         ),
       ),
     ).toBe('Failed for device [redacted-id] at [redacted-url] [redacted-data]');
+  });
+
+  it('rejects unimplemented native FaceDetector stubs that throw NotSupportedError on probe and releases tracks', async () => {
+    const { stream, videoTrack } = createMockMediaStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+    });
+    vi.stubGlobal(
+      'FaceDetector',
+      class {
+        async detect() {
+          throw new DOMException('Face Detection not implemented.', 'NotSupportedError');
+        }
+      },
+    );
+
+    const { result } = renderHook(() =>
+      useCameraIntegrityMonitor({
+        attemptId: 'attempt-1',
+        active: true,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.startCameraMonitoring();
+    });
+
+    expect(result.current.status).toBe('unavailable');
+    expect(result.current.diagnosticCode).toBe('DETECTOR_INITIALIZATION_FAILED');
+    expect(result.current.statusDetail).toBe(
+      CAMERA_DIAGNOSTIC_MESSAGES.DETECTOR_INITIALIZATION_FAILED,
+    );
+    expect(videoTrack.stop).toHaveBeenCalledTimes(1);
+    expect(getRecordedEvents()).toHaveLength(0);
+  });
+
+  it('transitions to DETECTOR_INITIALIZATION_FAILED and stops tracks if live detection throws NotSupportedError', async () => {
+    const { stream, videoTrack } = createMockMediaStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+    });
+
+    const failingDetector: FaceDetectorInstance = {
+      backend: 'native',
+      detect: vi
+        .fn()
+        .mockRejectedValue(
+          new DOMException('Face Detection not implemented.', 'NotSupportedError'),
+        ),
+      close: vi.fn(),
+    };
+
+    const { result } = renderHook(() =>
+      useCameraIntegrityMonitor({
+        attemptId: 'attempt-1',
+        active: true,
+        detectorFactory: async () => failingDetector,
+      }),
+    );
+
+    const fakeVideo = document.createElement('video');
+    Object.defineProperty(fakeVideo, 'readyState', { value: 2 });
+    fakeVideo.play = vi.fn().mockResolvedValue(undefined);
+    result.current.videoRef.current = fakeVideo;
+
+    await act(async () => {
+      await result.current.startCameraMonitoring();
+    });
+
+    await waitFor(() => {
+      expect(result.current.status).toBe('unavailable');
+    });
+    expect(result.current.diagnosticCode).toBe('DETECTOR_INITIALIZATION_FAILED');
+    expect(videoTrack.stop).toHaveBeenCalled();
+    expect(failingDetector.close).toHaveBeenCalled();
   });
 });

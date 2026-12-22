@@ -310,6 +310,51 @@ export type IntegritySignalEventType =
   | 'CAMERA_PERMISSION_DENIED'
   | 'CAMERA_DISCONNECTED';
 
+export type CameraPatternType =
+  | 'SUSTAINED_FACE_ABSENCE'
+  | 'REPEATED_MULTIPLE_FACES'
+  | 'SUSTAINED_MULTIPLE_FACES'
+  | 'CAMERA_DISCONNECTED';
+
+export type CameraActivePattern = 'FACE_ABSENCE' | 'MULTIPLE_FACES' | null;
+
+export interface CameraPatternStats {
+  observation_count: number;
+  max_consecutive_observations: number;
+  current_consecutive_observations: number;
+  episode_count: number;
+  measured_duration_ms: number | null;
+  duration_is_estimated: true;
+  unknown_duration_episodes: number;
+  first_observed_at: string | null;
+  latest_observed_at: string | null;
+  recovered_at: string | null;
+  recovered: boolean;
+  threshold_met: boolean;
+}
+
+export interface CameraMultipleFacesStats extends CameraPatternStats {
+  max_face_count_observed: number | null;
+}
+
+export interface CameraIntelligenceSummary {
+  detected_patterns: CameraPatternType[];
+  active_pattern: CameraActivePattern;
+  face_absence: CameraPatternStats;
+  multiple_faces: CameraMultipleFacesStats;
+  deduplicated_duplicates_count: number;
+  policy_thresholds: {
+    min_sustained_absence_duration_ms: number;
+    min_consecutive_absence_observations: number;
+    min_multiple_face_observations: number;
+    min_consecutive_multiple_face_observations: number;
+    min_sustained_multiple_face_duration_ms: number;
+    duplicate_event_window_ms: number;
+  };
+  trigger_reason: string | null;
+  trust_level: 'CLIENT_OBSERVATION';
+}
+
 export interface AdminIntegrityReviewQueueItem {
   id: string;
   attempt_id: string;
@@ -352,6 +397,7 @@ export interface AdminIntegrityReviewQueueItem {
     latest_interrupted_at: string | null;
     trust_level: 'CLIENT_OBSERVATION';
   };
+  camera_intelligence_summary?: CameraIntelligenceSummary | null;
   latest_decision_at: string | null;
   reviewer_id: string | null;
   created_at: string;
@@ -447,6 +493,7 @@ export interface AdminIntegrityReviewRecord {
     unknown_hidden_duration_events?: number;
     first_browser_interrupted_at?: string | null;
     latest_browser_interrupted_at?: string | null;
+    camera_intelligence_summary?: CameraIntelligenceSummary;
   };
 }
 
@@ -524,6 +571,7 @@ export interface AdminAttemptIntegrityDetailResponse {
     };
     trust_level: 'CLIENT_OBSERVATION';
   };
+  camera_intelligence_summary?: CameraIntelligenceSummary | null;
   event_counts: {
     total: number;
     by_category: {

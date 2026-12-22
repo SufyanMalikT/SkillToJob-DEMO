@@ -151,11 +151,18 @@ export function AttemptIntegritySection({
   const totalEventsCount = data?.event_counts.total ?? 0;
 
   const cameraSummary = data?.camera_interruption_summary;
+  const cameraIntelligence = data?.camera_intelligence_summary;
   const hasCameraInterruption = Boolean(
     cameraSummary &&
       (cameraSummary.disconnect_count > 0 ||
         cameraSummary.permission_denied_count > 0 ||
         cameraSummary.first_interrupted_at),
+  );
+  const hasCameraIntelligence = Boolean(
+    cameraIntelligence &&
+      (cameraIntelligence.face_absence.observation_count > 0 ||
+        cameraIntelligence.multiple_faces.observation_count > 0 ||
+        cameraIntelligence.detected_patterns.length > 0),
   );
 
   const showReviewWorkspaceLink = Boolean(
@@ -314,6 +321,43 @@ export function AttemptIntegritySection({
                       </span>
                     )}
                 </div>
+              </div>
+            )}
+
+            {hasCameraIntelligence && cameraIntelligence && (
+              <div className="rounded-[var(--radius-control)] border border-line-subtle bg-canvas/50 p-3 text-xs">
+                <p className="font-semibold text-ink-primary">Camera pattern intelligence</p>
+                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-ink-secondary">
+                  {cameraIntelligence.face_absence.observation_count > 0 && (
+                    <span>
+                      Face absence:{' '}
+                      <span className="font-mono font-semibold text-ink-primary tabular-nums">
+                        {cameraIntelligence.face_absence.observation_count} obs (
+                        {cameraIntelligence.face_absence.measured_duration_ms !== null
+                          ? formatDurationMs(cameraIntelligence.face_absence.measured_duration_ms)
+                          : 'Unknown duration'}
+                        {cameraIntelligence.face_absence.recovered ? ' · Recovered' : ''})
+                      </span>
+                    </span>
+                  )}
+                  {cameraIntelligence.multiple_faces.observation_count > 0 && (
+                    <span>
+                      Multiple faces:{' '}
+                      <span className="font-mono font-semibold text-ink-primary tabular-nums">
+                        {cameraIntelligence.multiple_faces.observation_count} obs (
+                        {cameraIntelligence.multiple_faces.measured_duration_ms !== null
+                          ? formatDurationMs(
+                              cameraIntelligence.multiple_faces.measured_duration_ms,
+                            )
+                          : 'Unknown duration'}
+                        {cameraIntelligence.multiple_faces.recovered ? ' · Recovered' : ''})
+                      </span>
+                    </span>
+                  )}
+                </div>
+                {cameraIntelligence.trigger_reason && (
+                  <p className="mt-1.5 text-ink-secondary">{cameraIntelligence.trigger_reason}</p>
+                )}
               </div>
             )}
 

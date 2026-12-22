@@ -5,6 +5,7 @@ import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
   BROWSER_INTERRUPTION_REVIEW_POLICY,
   ensureIntegrityReviewForAttempt,
+  evaluateCameraIntelligencePolicy,
   expireStaleAttempts,
   getIntegrityEventsForAttempt,
   nowIso,
@@ -363,25 +364,48 @@ integrityRouter.post(
       updatedEvents,
       attempt.camera_interrupted_at ?? null,
       null,
-      { maxAttemptDurationMs: attemptMaxDurationMs },
+      {
+        maxAttemptDurationMs: attemptMaxDurationMs,
+        cameraPolicy: effectiveCameraPolicy,
+        attemptStatus: attempt.status,
+      },
     );
     const browserPolicy = evaluateBrowserInterruptionPolicy(updatedSummary);
+    const cameraPolicyEval = updatedSummary.camera_intelligence_summary
+      ? evaluateCameraIntelligencePolicy(
+          updatedSummary.camera_intelligence_summary,
+          effectiveCameraPolicy,
+        )
+      : {
+          triggered: false,
+          absenceTriggered: false,
+          multipleFacesTriggered: false,
+          disconnectTriggered: false,
+          triggerReason: null,
+        };
 
-    if (browserPolicy.triggered && !attempt.integrity_review_required) {
+    if (
+      (browserPolicy.triggered || cameraPolicyEval.triggered) &&
+      !attempt.integrity_review_required
+    ) {
       attempt.integrity_review_required = true;
       attempt.updated_at = recordedAt;
     }
 
     if (attempt.integrity_review_required) {
-      let triggerReason: string | undefined;
-      if (cameraDisconnectTriggered && browserPolicy.triggerReason) {
-        triggerReason = `Unexpected camera disconnection recorded during a camera-required assessment. ${browserPolicy.triggerReason}`;
-      } else if (cameraDisconnectTriggered) {
-        triggerReason =
-          'Unexpected camera disconnection recorded during a camera-required assessment.';
-      } else if (browserPolicy.triggerReason) {
-        triggerReason = browserPolicy.triggerReason;
+      const reasonParts: string[] = [];
+      if (cameraDisconnectTriggered) {
+        reasonParts.push(
+          'Unexpected camera disconnection recorded during a camera-required assessment.',
+        );
       }
+      if (cameraPolicyEval.triggerReason) {
+        reasonParts.push(cameraPolicyEval.triggerReason);
+      }
+      if (browserPolicy.triggerReason) {
+        reasonParts.push(browserPolicy.triggerReason);
+      }
+      const triggerReason = reasonParts.length > 0 ? reasonParts.join(' ') : undefined;
 
       ensureIntegrityReviewForAttempt(attempt, {
         triggerReason,
