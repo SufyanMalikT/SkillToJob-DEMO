@@ -178,3 +178,1061 @@ dialog::backdrop {
     linear-gradient(to bottom, color-mix(in srgb, var(--color-line-subtle) 65%, transparent) 1px, transparent 1px);
   background-size: 48px 48px;
 }
+
+/* Scoped Editorial Hero Tokens — Public Homepage Milestone 1 */
+.hero-editorial {
+  --hero-bg: #f8f7f4;
+  --hero-surface: #ffffff;
+  --hero-surface-soft: #f3f2ee;
+  --hero-ink: #0f172a;
+  --hero-ink-secondary: #475569;
+  --hero-ink-muted: #64748b;
+  --hero-line: #e2e0da;
+  --hero-line-strong: #cbc8bf;
+  --hero-violet: #6d28d9;
+  --hero-blue: #2563eb;
+  --hero-teal: #0d9488;
+  --hero-btn-bg: #0f172a;
+  --hero-btn-bg-hover: #1e293b;
+  --hero-btn-fg: #f8fafc;
+  --hero-grid-line: rgba(15, 23, 42, 0.055);
+  --hero-card-shadow:
+    0 24px 55px -20px rgba(15, 23, 42, 0.2),
+    0 8px 20px -10px rgba(109, 40, 217, 0.12);
+  --hero-float-shadow:
+    0 16px 34px -14px rgba(15, 23, 42, 0.22),
+    0 4px 12px -4px rgba(37, 99, 235, 0.12);
+  --hero-glow-violet: rgba(124, 58, 237, 0.14);
+  --hero-glow-blue: rgba(37, 99, 235, 0.12);
+  --hero-glow-teal: rgba(13, 148, 136, 0.12);
+  --hero-icon-violet-bg: rgba(109, 40, 217, 0.1);
+  --hero-icon-teal-bg: rgba(13, 148, 136, 0.12);
+  --hero-glare-a: rgba(124, 58, 237, 0.08);
+  --hero-glare-b: rgba(37, 99, 235, 0.04);
+  background-color: var(--hero-bg);
+  background-image:
+    radial-gradient(38% 48% at 4% 2%, var(--hero-glow-violet) 0%, transparent 72%);
+  color: var(--hero-ink);
+  border-color: var(--hero-line);
+}
+
+html.dark .hero-editorial {
+  --hero-bg: #0b1020;
+  --hero-surface: #121a30;
+  --hero-surface-soft: #17213b;
+  --hero-ink: #f1f5f9;
+  --hero-ink-secondary: #cbd5e1;
+  --hero-ink-muted: #94a3b8;
+  --hero-line: rgba(148, 163, 184, 0.18);
+  --hero-line-strong: rgba(148, 163, 184, 0.3);
+  --hero-violet: #a78bfa;
+  --hero-blue: #60a5fa;
+  --hero-teal: #2dd4bf;
+  --hero-btn-bg: #f8fafc;
+  --hero-btn-bg-hover: #e2e8f0;
+  --hero-btn-fg: #0f172a;
+  --hero-grid-line: rgba(148, 163, 184, 0.08);
+  --hero-card-shadow:
+    0 28px 65px -20px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(167, 139, 250, 0.12);
+  --hero-float-shadow:
+    0 20px 40px -14px rgba(0, 0, 0, 0.6),
+    0 4px 16px -4px rgba(96, 165, 250, 0.16);
+  --hero-glow-violet: rgba(139, 92, 246, 0.2);
+  --hero-glow-blue: rgba(59, 130, 246, 0.17);
+  --hero-glow-teal: rgba(45, 212, 191, 0.14);
+  --hero-icon-violet-bg: rgba(167, 139, 250, 0.18);
+  --hero-icon-teal-bg: rgba(45, 212, 191, 0.16);
+  --hero-glare-a: rgba(167, 139, 250, 0.14);
+  --hero-glare-b: rgba(96, 165, 250, 0.06);
+}
+
+.hero-editorial-grid {
+  background-image:
+    linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hero-grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 78% 72% at 62% 45%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 78% 72% at 62% 45%, #000 35%, transparent 100%);
+}
+
+.hero-gradient-text {
+  background-image: linear-gradient(
+    115deg,
+    var(--hero-violet) 0%,
+    var(--hero-blue) 52%,
+    var(--hero-teal) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-3d-stage {
+  perspective: 1400px;
+}
+
+.hero-3d-plane {
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tilt-rx, 2.2deg)) rotateY(var(--tilt-ry, -5.5deg));
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hero-3d-stage[data-tilt-enabled='false'] .hero-3d-plane {
+  transform: none;
+}
+
+.hero-3d-stage[data-tilting='true'] .hero-3d-plane {
+  will-change: transform;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hero-glare-layer {
+  background: radial-gradient(
+    360px circle at var(--glare-x, 34%) var(--glare-y, 26%),
+    var(--hero-glare-a),
+    var(--hero-glare-b) 42%,
+    transparent 74%
+  );
+}
+
+.hero-atmosphere {
+  background:
+    radial-gradient(38% 42% at 22% 24%, var(--hero-glow-violet) 0%, transparent 72%),
+    radial-gradient(40% 44% at 84% 40%, var(--hero-glow-blue) 0%, transparent 74%),
+    radial-gradient(36% 32% at 44% 86%, var(--hero-glow-teal) 0%, transparent 72%);
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes passport-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes passport-float-secondary {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+.hero-stagger {
+  opacity: 1;
+}
+
+.hero-float-main,
+.hero-float-alt {
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-stagger {
+    animation: hero-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: var(--hero-delay, 0ms);
+  }
+
+  @media (min-width: 1024px) {
+    .hero-float-main {
+      animation: passport-float 7.5s ease-in-out infinite;
+    }
+
+    .hero-float-alt {
+      animation: passport-float-secondary 6.4s ease-in-out infinite;
+      animation-delay: -2.2s;
+    }
+
+    .hero-3d-stage[data-in-view='false'] .hero-float-main,
+    .hero-3d-stage[data-in-view='false'] .hero-float-alt {
+      animation-play-state: paused;
+    }
+  }
+}
+
+/* Unified Public Homepage Typography Scale (scoped) */
+.hp-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.hp-h1 {
+  font-family: var(--font-sans);
+  font-size: clamp(2.35rem, 5.2vw, 4.5rem);
+  font-weight: 800;
+  line-height: 1.03;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.hp-h2 {
+  font-family: var(--font-sans);
+  font-size: clamp(2rem, 4vw, 3.35rem);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+
+.hp-h3 {
+  font-family: var(--font-sans);
+  font-size: clamp(1.375rem, 2.2vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.hp-card-title {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+
+@media (min-width: 640px) {
+  .hp-card-title {
+    font-size: 1.0625rem;
+  }
+}
+
+.hp-lead {
+  font-family: var(--font-sans);
+  font-size: clamp(0.95rem, 1.1vw, 1.0625rem);
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.hp-body {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.hp-meta {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+}
+
+/* Editorial Talent Intelligence — Milestone 2A Dark Problem Band (scoped) */
+.editorial-dark-band {
+  --ed-canvas: #080d1a;
+  --ed-surface: #10172b;
+  --ed-surface-muted: rgba(16, 23, 43, 0.42);
+  --ed-ink-primary: #f1f5f9;
+  --ed-ink-secondary: #cbd5e1;
+  --ed-ink-muted: #94a3b8;
+  --ed-violet: #a78bfa;
+  --ed-blue: #60a5fa;
+  --ed-teal: #2dd4bf;
+  --ed-line: rgba(148, 163, 184, 0.16);
+  --ed-line-strong: rgba(148, 163, 184, 0.28);
+
+  background-color: var(--ed-canvas);
+  background-image:
+    radial-gradient(62% 38% at 18% 0%, rgba(167, 139, 250, 0.11) 0%, rgba(8, 13, 26, 0) 68%),
+    radial-gradient(50% 34% at 86% 4%, rgba(96, 165, 250, 0.08) 0%, rgba(8, 13, 26, 0) 70%);
+  border-color: var(--ed-line);
+  color: var(--ed-ink-primary);
+}
+
+.editorial-headline-accent {
+  background-image: linear-gradient(125deg, #60a5fa 0%, #2dd4bf 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.editorial-claim-panel {
+  background-color: var(--ed-surface-muted);
+  border-color: var(--ed-line);
+}
+
+.editorial-evidence-panel {
+  background-color: var(--ed-surface);
+  border-color: var(--ed-line-strong);
+  box-shadow:
+    0 24px 56px -34px rgba(0, 0, 0, 0.72),
+    0 1px 0 0 rgba(241, 245, 249, 0.05) inset;
+}
+
+.editorial-evidence-accent {
+  background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 52%, #2dd4bf 100%);
+}
+
+.editorial-reveal {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .editorial-reveal {
+    transition:
+      opacity 620ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+
+  .editorial-reveal[data-revealed='false'] {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+
+  .editorial-reveal[data-revealed='true'] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Editorial Talent Intelligence — Milestone 2B Solution Band (scoped) */
+.editorial-light-band {
+  --sol-bg: #f8f7f4;
+  --sol-surface: #ffffff;
+  --sol-surface-soft: #f3f1ec;
+  --sol-surface-inspector: #fdfcfa;
+  --sol-ink: #0f172a;
+  --sol-ink-secondary: #334155;
+  --sol-ink-muted: #526072;
+  --sol-violet: #6d28d9;
+  --sol-blue: #2563eb;
+  --sol-teal: #0d9488;
+  --sol-line: #e2e0da;
+  --sol-line-strong: #c9c5bb;
+  --sol-row-selected-bg: #f4f6fb;
+  --sol-row-hover-bg: #f7f6f2;
+  --sol-sheet-shadow:
+    0 20px 44px -26px rgba(15, 23, 42, 0.16),
+    0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --sol-inspector-shadow:
+    0 14px 30px -22px rgba(15, 23, 42, 0.16),
+    0 1px 2px 0 rgba(15, 23, 42, 0.04);
+
+  background-color: var(--sol-bg);
+  background-image:
+    radial-gradient(54% 40% at 88% 12%, rgba(109, 40, 217, 0.055) 0%, rgba(248, 247, 244, 0) 70%),
+    radial-gradient(48% 36% at 14% 88%, rgba(13, 148, 136, 0.045) 0%, rgba(248, 247, 244, 0) 72%);
+  border-color: var(--sol-line);
+  color: var(--sol-ink);
+}
+
+html.dark .editorial-light-band {
+  --sol-bg: #0d1426;
+  --sol-surface: #131d36;
+  --sol-surface-soft: #172340;
+  --sol-surface-inspector: #10192f;
+  --sol-ink: #f1f5f9;
+  --sol-ink-secondary: #cbd5e1;
+  --sol-ink-muted: #94a3b8;
+  --sol-violet: #a78bfa;
+  --sol-blue: #60a5fa;
+  --sol-teal: #2dd4bf;
+  --sol-line: rgba(148, 163, 184, 0.18);
+  --sol-line-strong: rgba(148, 163, 184, 0.3);
+  --sol-row-selected-bg: rgba(96, 165, 250, 0.09);
+  --sol-row-hover-bg: rgba(148, 163, 184, 0.06);
+  --sol-sheet-shadow:
+    0 24px 52px -30px rgba(0, 0, 0, 0.65),
+    0 1px 0 0 rgba(241, 245, 249, 0.05) inset;
+  --sol-inspector-shadow:
+    0 18px 36px -24px rgba(0, 0, 0, 0.58),
+    0 1px 0 0 rgba(241, 245, 249, 0.04) inset;
+
+  background-image:
+    radial-gradient(56% 42% at 86% 10%, rgba(96, 165, 250, 0.08) 0%, rgba(13, 20, 38, 0) 70%),
+    radial-gradient(46% 36% at 12% 90%, rgba(45, 212, 191, 0.06) 0%, rgba(13, 20, 38, 0) 72%);
+}
+
+.solution-headline-accent {
+  background-image: linear-gradient(
+    115deg,
+    var(--sol-violet) 0%,
+    var(--sol-blue) 52%,
+    var(--sol-teal) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.solution-accent-bar {
+  background: linear-gradient(
+    90deg,
+    var(--sol-violet) 0%,
+    var(--sol-blue) 52%,
+    var(--sol-teal) 100%
+  );
+}
+
+.solution-monogram {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sol-violet) 14%, transparent),
+    color-mix(in srgb, var(--sol-teal) 16%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, var(--sol-violet) 24%, var(--sol-line));
+  color: var(--sol-ink);
+}
+
+.solution-progression-line {
+  position: absolute;
+  top: 1rem;
+  bottom: -1.75rem;
+  left: 0.46875rem;
+  width: 1px;
+  background-color: var(--sol-line-strong);
+}
+
+.solution-progression-dot {
+  position: absolute;
+  top: 0.35rem;
+  left: 0.1875rem;
+  height: 0.625rem;
+  width: 0.625rem;
+  border-radius: 9999px;
+  border: 2px solid var(--sol-bg);
+}
+
+.solution-progression-dot-declared {
+  background-color: #d97706;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.45);
+}
+
+.solution-progression-dot-assessed {
+  background-color: var(--sol-blue);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sol-blue) 45%, transparent);
+}
+
+.solution-progression-dot-verified {
+  background-color: var(--sol-teal);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sol-teal) 45%, transparent);
+}
+
+.solution-passport-sheet {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  box-shadow: var(--sol-sheet-shadow);
+}
+
+.solution-evidence-layer {
+  background-color: var(--sol-surface-inspector);
+  border-color: var(--sol-line-strong);
+  box-shadow: var(--sol-inspector-shadow);
+}
+
+.solution-competency-row {
+  position: relative;
+  cursor: pointer;
+  background-color: transparent;
+  transition: background-color 160ms ease;
+}
+
+.solution-competency-row::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 3px;
+  background-color: transparent;
+  transition: background-color 160ms ease;
+}
+
+.solution-competency-row:hover {
+  background-color: var(--sol-row-hover-bg);
+}
+
+.solution-competency-row:focus-visible {
+  outline: 2px solid var(--sol-blue);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.solution-competency-row-selected {
+  background-color: var(--sol-row-selected-bg);
+}
+
+.solution-competency-row-selected.solution-row-verified::before {
+  background-color: var(--sol-teal);
+}
+
+.solution-competency-row-selected.solution-row-assessed::before {
+  background-color: var(--sol-blue);
+}
+
+.solution-competency-row-selected.solution-row-self::before {
+  background-color: #d97706;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .solution-competency-row,
+  .solution-competency-row::before {
+    transition: none;
+  }
+}
+
+/* Editorial Talent Intelligence — Milestone 2C How It Works (scoped) */
+.hiw-headline-accent {
+  background-image: linear-gradient(115deg, #a78bfa 0%, #60a5fa 52%, #2dd4bf 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hiw-rail-horizontal {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(167, 139, 250, 0.55) 0%,
+    rgba(96, 165, 250, 0.5) 48%,
+    rgba(45, 212, 191, 0.5) 86%,
+    rgba(45, 212, 191, 0.12) 100%
+  );
+}
+
+.hiw-rail-vertical {
+  position: absolute;
+  top: 0.9rem;
+  bottom: 0.75rem;
+  left: 0.71875rem;
+  width: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(167, 139, 250, 0.55) 0%,
+    rgba(96, 165, 250, 0.5) 48%,
+    rgba(45, 212, 191, 0.5) 88%,
+    rgba(45, 212, 191, 0.14) 100%
+  );
+}
+
+.hiw-node {
+  display: inline-flex;
+  height: 1.5rem;
+  width: 1.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background-color: #080d1a;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  z-index: 1;
+}
+
+.hiw-node-core {
+  height: 0.45rem;
+  width: 0.45rem;
+  border-radius: 9999px;
+}
+
+.hiw-node-violet {
+  border-color: rgba(167, 139, 250, 0.55);
+}
+
+.hiw-node-blue {
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.hiw-node-teal {
+  border-color: rgba(45, 212, 191, 0.55);
+}
+
+.hiw-stage-cue {
+  background-color: rgba(16, 23, 43, 0.62);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+/* Editorial Talent Intelligence — Milestone 3B Marketplace Band (scoped) */
+.mkt-headline-accent {
+  background-image: linear-gradient(
+    115deg,
+    var(--sol-violet) 0%,
+    var(--sol-blue) 52%,
+    var(--sol-teal) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.mkt-sheet {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  box-shadow: var(--sol-sheet-shadow);
+}
+
+.mkt-candidate-accent-bar {
+  background: linear-gradient(90deg, var(--sol-violet) 0%, var(--sol-blue) 60%, var(--sol-teal) 100%);
+}
+
+.mkt-employer-accent-bar {
+  background: linear-gradient(90deg, var(--sol-blue) 0%, var(--sol-teal) 100%);
+}
+
+.mkt-monogram-candidate {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sol-violet) 14%, transparent),
+    color-mix(in srgb, var(--sol-blue) 14%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, var(--sol-violet) 26%, var(--sol-line));
+  color: var(--sol-ink);
+}
+
+.mkt-monogram-employer {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sol-blue) 14%, transparent),
+    color-mix(in srgb, var(--sol-teal) 15%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, var(--sol-blue) 26%, var(--sol-line));
+  color: var(--sol-ink);
+}
+
+.mkt-primary-btn {
+  background-color: var(--sol-ink);
+  color: var(--sol-bg);
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.mkt-primary-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.45);
+}
+
+.mkt-secondary-btn {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  color: var(--sol-ink);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.mkt-secondary-btn:hover {
+  background-color: var(--sol-surface-soft);
+}
+
+.mkt-segment-btn {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  color: var(--sol-ink-secondary);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.mkt-segment-btn:hover {
+  color: var(--sol-ink);
+  background-color: var(--sol-row-hover-bg);
+}
+
+.mkt-segment-btn-active {
+  background-color: color-mix(in srgb, var(--sol-violet) 12%, var(--sol-surface));
+  border-color: color-mix(in srgb, var(--sol-violet) 52%, transparent);
+  color: var(--sol-violet);
+}
+
+.mkt-segment-btn-active-blue {
+  background-color: color-mix(in srgb, var(--sol-blue) 12%, var(--sol-surface));
+  border-color: color-mix(in srgb, var(--sol-blue) 52%, transparent);
+  color: var(--sol-blue);
+}
+
+.mkt-shortlist-btn {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  color: var(--sol-ink-secondary);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.mkt-shortlist-btn:hover {
+  color: var(--sol-ink);
+  background-color: var(--sol-row-hover-bg);
+}
+
+.mkt-shortlist-btn-saved {
+  background-color: color-mix(in srgb, var(--sol-teal) 12%, var(--sol-surface));
+  border-color: color-mix(in srgb, var(--sol-teal) 48%, transparent);
+  color: var(--sol-teal);
+}
+
+.mkt-row-dimmed {
+  background-color: color-mix(in srgb, var(--sol-surface-soft) 55%, transparent);
+  opacity: 0.72;
+}
+
+.mkt-bridge-line-left {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--sol-violet) 55%, var(--sol-blue) 100%);
+  opacity: 0.45;
+}
+
+.mkt-bridge-line-right {
+  height: 1px;
+  background: linear-gradient(90deg, var(--sol-blue) 0%, var(--sol-teal) 55%, transparent 100%);
+  opacity: 0.45;
+}
+
+.mkt-bridge-stem-vertical {
+  width: 1px;
+  background: linear-gradient(180deg, var(--sol-violet) 0%, var(--sol-teal) 100%);
+  opacity: 0.42;
+}
+
+.mkt-bridge-diamond {
+  height: 0.4rem;
+  width: 0.4rem;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  border: 1px solid var(--sol-blue);
+  background-color: var(--sol-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mkt-primary-btn,
+  .mkt-secondary-btn,
+  .mkt-segment-btn,
+  .mkt-shortlist-btn {
+    transition: none;
+  }
+
+  .mkt-primary-btn:hover {
+    transform: none;
+  }
+}
+
+/* Editorial Talent Intelligence — Public Navbar Polish (scoped) */
+.pub-nav {
+  background-color: rgba(248, 247, 244, 0.9);
+  border-color: rgba(15, 23, 42, 0.08);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+html.dark .pub-nav {
+  background-color: rgba(11, 16, 32, 0.88);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.pub-nav-link {
+  position: relative;
+  color: #334155;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.pub-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.2rem;
+  height: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #6d28d9 0%, #2563eb 55%, #0d9488 100%);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transform-origin: center;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pub-nav-link:hover,
+.pub-nav-link:focus-visible {
+  color: #0f172a;
+  background-color: rgba(15, 23, 42, 0.045);
+}
+
+.pub-nav-link:hover::after,
+.pub-nav-link:focus-visible::after {
+  opacity: 0.85;
+  transform: scaleX(1);
+}
+
+html.dark .pub-nav-link {
+  color: #cbd5e1;
+}
+
+html.dark .pub-nav-link::after {
+  background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 55%, #2dd4bf 100%);
+}
+
+html.dark .pub-nav-link:hover,
+html.dark .pub-nav-link:focus-visible {
+  color: #f8fafc;
+  background-color: rgba(148, 163, 184, 0.1);
+}
+
+.pub-nav-primary-btn {
+  background-color: #0f172a;
+  color: #f8f7f4;
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms ease,
+    box-shadow 160ms ease;
+}
+
+.pub-nav-primary-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.45);
+}
+
+html.dark .pub-nav-primary-btn {
+  background-color: #f1f5f9;
+  color: #0b1020;
+}
+
+html.dark .pub-nav-primary-btn:hover {
+  opacity: 0.94;
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.65);
+}
+
+.pub-nav-ghost-btn {
+  color: #334155;
+  background-color: transparent;
+  border-color: transparent;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.pub-nav-ghost-btn:hover,
+.pub-nav-ghost-btn:focus-visible {
+  color: #0f172a;
+  background-color: rgba(15, 23, 42, 0.055);
+}
+
+html.dark .pub-nav-ghost-btn {
+  color: #cbd5e1;
+}
+
+html.dark .pub-nav-ghost-btn:hover,
+html.dark .pub-nav-ghost-btn:focus-visible {
+  color: #f8fafc;
+  background-color: rgba(148, 163, 184, 0.12);
+}
+
+.pub-nav-menu-btn {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.pub-nav-menu-btn:hover {
+  background-color: #f3f1ec;
+  border-color: rgba(15, 23, 42, 0.3);
+}
+
+html.dark .pub-nav-menu-btn {
+  background-color: #131d36;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f1f5f9;
+}
+
+html.dark .pub-nav-menu-btn:hover {
+  background-color: #1b2847;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.pub-nav-secondary-btn {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.2);
+  color: #0f172a;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.pub-nav-secondary-btn:hover {
+  background-color: #f3f1ec;
+}
+
+html.dark .pub-nav-secondary-btn {
+  background-color: #131d36;
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+}
+
+html.dark .pub-nav-secondary-btn:hover {
+  background-color: #1b2847;
+}
+
+.pub-nav-drawer {
+  background-color: #f8f7f4;
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 24px 48px -24px rgba(15, 23, 42, 0.22);
+}
+
+html.dark .pub-nav-drawer {
+  background-color: #0d1426;
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.65);
+}
+
+/* Editorial Talent Intelligence — Trust Section (scoped dark band) */
+.trust-headline-accent {
+  background-image: linear-gradient(115deg, #a78bfa 0%, #60a5fa 52%, #2dd4bf 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.trust-matrix {
+  background-color: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 24px 56px -30px rgba(0, 0, 0, 0.68),
+    0 1px 0 0 rgba(241, 245, 249, 0.05) inset;
+}
+
+.trust-matrix-accent-bar {
+  background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 52%, #2dd4bf 100%);
+}
+
+/* Editorial Talent Intelligence — Final CTA Section (scoped light band) */
+.cta-editorial-frame {
+  background-color: var(--sol-surface);
+  background-image:
+    radial-gradient(60% 90% at 92% 18%, color-mix(in srgb, var(--sol-violet) 7%, transparent) 0%, transparent 72%),
+    radial-gradient(50% 80% at 8% 92%, color-mix(in srgb, var(--sol-teal) 7%, transparent) 0%, transparent 70%);
+  border-color: var(--sol-line-strong);
+  box-shadow: var(--sol-sheet-shadow);
+}
+
+.cta-editorial-accent-bar {
+  background: linear-gradient(
+    90deg,
+    var(--sol-violet) 0%,
+    var(--sol-blue) 52%,
+    var(--sol-teal) 100%
+  );
+}
+
+.cta-headline-accent {
+  background-image: linear-gradient(
+    115deg,
+    var(--sol-violet) 0%,
+    var(--sol-blue) 52%,
+    var(--sol-teal) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.cta-primary-btn {
+  background-color: var(--sol-ink);
+  color: var(--sol-bg);
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms ease,
+    box-shadow 160ms ease;
+}
+
+.cta-primary-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -12px rgba(15, 23, 42, 0.45);
+}
+
+.cta-secondary-btn {
+  background-color: var(--sol-surface);
+  border-color: var(--sol-line-strong);
+  color: var(--sol-ink);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cta-secondary-btn:hover {
+  background-color: var(--sol-surface-soft);
+  transform: translateY(-1px);
+}
+
+/* Editorial Talent Intelligence — Public Footer (scoped) */
+.footer-editorial {
+  --ftr-bg: #f1efe9;
+  --ftr-ink: #0f172a;
+  --ftr-ink-secondary: #334155;
+  --ftr-ink-muted: #526072;
+  --ftr-line: #dfdcd3;
+  --ftr-accent: #6d28d9;
+
+  background-color: var(--ftr-bg);
+  border-color: var(--ftr-line);
+  color: var(--ftr-ink);
+}
+
+html.dark .footer-editorial {
+  --ftr-bg: #080d1a;
+  --ftr-ink: #f1f5f9;
+  --ftr-ink-secondary: #cbd5e1;
+  --ftr-ink-muted: #94a3b8;
+  --ftr-line: rgba(148, 163, 184, 0.16);
+  --ftr-accent: #a78bfa;
+}
+
+.footer-link {
+  color: var(--ftr-ink-secondary);
+  transition: color 150ms ease;
+}
+
+.footer-link:hover,
+.footer-link:focus-visible {
+  color: var(--ftr-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pub-nav-link,
+  .pub-nav-link::after,
+  .pub-nav-primary-btn,
+  .pub-nav-ghost-btn,
+  .pub-nav-menu-btn,
+  .pub-nav-secondary-btn,
+  .cta-primary-btn,
+  .cta-secondary-btn,
+  .footer-link {
+    transition: none;
+  }
+
+  .pub-nav-primary-btn:hover,
+  .cta-primary-btn:hover,
+  .cta-secondary-btn:hover {
+    transform: none;
+  }
+}
+

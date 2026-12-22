@@ -205,7 +205,7 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
-    fetchMock.mockResolvedValue(
+    fetchMock.mockImplementation(async () =>
       jsonResponse({
         id: 'evt-1',
         attempt_id: 'attempt-1',
@@ -318,6 +318,157 @@ describe('Phase 1 — Assessment Integrity Monitoring (Frontend)', () => {
 
     docRemoveSpy.mockRestore();
     winRemoveSpy.mockRestore();
+  });
+
+  it('coalesces window blur firing before visibilitychange: hidden into a single TAB_HIDDEN event', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() =>
+        useScreenIntegrityMonitor({ attemptId: 'attempt-1', active: true, coalesceWindowMs: 150 }),
+      );
+
+      // Simulate browser firing window.blur 10ms before visibilitychange: hidden
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      act(() => {
+        setDocumentVisibility('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      // Advance well past coalesce window so any uncanceled blur timer would have fired
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual(['TAB_HIDDEN']);
+      expect(result.current.detectedCount).toBe(1);
+
+      act(() => {
+        setDocumentVisibility('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual(['TAB_HIDDEN', 'TAB_VISIBLE']);
+      expect(result.current.detectedCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('records genuine window blur past coalesce window, suppresses transient blur+focus, and cancels pending blur on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, unmount } = renderHook(() =>
+        useScreenIntegrityMonitor({ attemptId: 'attempt-1', active: true, coalesceWindowMs: 150 }),
+      );
+
+      // Quick blur + focus within 150ms emits nothing
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(getRecordedEvents()).toHaveLength(0);
+
+      // Genuine blur staying visible >150ms records WINDOW_BLUR then WINDOW_FOCUS
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(160);
+      });
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual(['WINDOW_BLUR']);
+      expect(result.current.detectedCount).toBe(1);
+
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual(['WINDOW_BLUR', 'WINDOW_FOCUS']);
+
+      // Unmount while blur timer is pending must cancel it with zero extra events
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual(['WINDOW_BLUR', 'WINDOW_FOCUS']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks repeated tab switches cleanly without duplicates and resets counts when attemptId changes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(
+        ({ attemptId }: { attemptId: string }) =>
+          useScreenIntegrityMonitor({ attemptId, active: true, coalesceWindowMs: 150 }),
+        { initialProps: { attemptId: 'attempt-1' } },
+      );
+
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        act(() => {
+          window.dispatchEvent(new Event('blur'));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20);
+        });
+        act(() => {
+          setDocumentVisibility('hidden');
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+        act(() => {
+          setDocumentVisibility('visible');
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new Event('focus'));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+      }
+
+      expect(getRecordedEvents().map((e) => e.event_type)).toEqual([
+        'TAB_HIDDEN',
+        'TAB_VISIBLE',
+        'TAB_HIDDEN',
+        'TAB_VISIBLE',
+        'TAB_HIDDEN',
+        'TAB_VISIBLE',
+      ]);
+      expect(result.current.detectedCount).toBe(3);
+      expect(result.current.recordedCount).toBe(3);
+      expect(result.current.failedCount).toBe(0);
+
+      rerender({ attemptId: 'attempt-2' });
+      expect(result.current.detectedCount).toBe(0);
+      expect(result.current.recordedCount).toBe(0);
+      expect(result.current.failedCount).toBe(0);
+      expect(result.current.lastEventType).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses keepalive on integrity POSTs, preserves Authorization, logs safe dev diagnostics on failure, and distinguishes detected vs recorded counts', async () => {

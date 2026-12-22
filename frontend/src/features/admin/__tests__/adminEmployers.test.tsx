@@ -609,7 +609,7 @@ describe('Admin Employer Oversight (/admin/employers)', () => {
     await user.click(passportLink);
 
     expect(await screen.findByRole('heading', { name: 'Katherine Johnson' })).toBeInTheDocument();
-    const backLink = screen.getByRole('link', { name: /Back to Employer Oversight/i });
+    const backLink = await screen.findByRole('link', { name: /Back to Employer Oversight/i });
     expect(backLink).toHaveAttribute('href', '/admin/employers');
   });
 

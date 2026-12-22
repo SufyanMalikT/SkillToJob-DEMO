@@ -571,7 +571,7 @@ describe('Candidate Skill Passport', () => {
     const sidebarLink = await screen.findByRole('link', { name: 'Skill Passport' });
     expect(sidebarLink).toHaveAttribute('href', '/candidate/passport');
 
-    await user.click(screen.getByRole('link', { name: 'View Skill Passport' }));
+    await user.click(await screen.findByRole('link', { name: 'View Skill Passport' }));
     expect(await screen.findByText('Candidate Skill Passport')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'Skill Passport' })).toHaveAttribute(

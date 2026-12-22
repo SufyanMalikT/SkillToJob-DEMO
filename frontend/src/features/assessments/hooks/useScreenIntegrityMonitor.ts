@@ -20,25 +20,48 @@ interface UseScreenIntegrityMonitorOptions {
 
 const DEFAULT_COALESCE_WINDOW_MS = 150;
 
+interface MonitorCounts {
+  attemptId: string | null;
+  detectedCount: number;
+  recordedCount: number;
+  failedCount: number;
+  lastEventType: IntegrityEventType | null;
+}
+
+const EMPTY_COUNTS: MonitorCounts = {
+  attemptId: null,
+  detectedCount: 0,
+  recordedCount: 0,
+  failedCount: 0,
+  lastEventType: null,
+};
+
 export function useScreenIntegrityMonitor({
   attemptId,
   active,
   coalesceWindowMs = DEFAULT_COALESCE_WINDOW_MS,
 }: UseScreenIntegrityMonitorOptions): ScreenMonitoringSummary {
-  const [detectedCount, setDetectedCount] = useState(0);
-  const [recordedCount, setRecordedCount] = useState(0);
-  const [failedCount, setFailedCount] = useState(0);
-  const [lastEventType, setLastEventType] = useState<IntegrityEventType | null>(null);
+  const [counts, setCounts] = useState<MonitorCounts>(EMPTY_COUNTS);
 
   const isTabHiddenRef = useRef(false);
   const hiddenStartedAtRef = useRef<number | null>(null);
   const isWindowBlurredRef = useRef(false);
   const blurredStartedAtRef = useRef<number | null>(null);
+  const pendingBlurTimerRef = useRef<number | null>(null);
+  const pendingBlurStartedAtRef = useRef<number | null>(null);
   const lastTabEventAtRef = useRef<number>(0);
-  const lastFocusEventAtRef = useRef<number>(0);
 
   useEffect(() => {
+    const clearPendingBlur = () => {
+      if (pendingBlurTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(pendingBlurTimerRef.current);
+      }
+      pendingBlurTimerRef.current = null;
+      pendingBlurStartedAtRef.current = null;
+    };
+
     if (!active || !attemptId || typeof document === 'undefined' || typeof window === 'undefined') {
+      clearPendingBlur();
       isTabHiddenRef.current = false;
       hiddenStartedAtRef.current = null;
       isWindowBlurredRef.current = false;
@@ -59,10 +82,17 @@ export function useScreenIntegrityMonitor({
         return;
       }
       const isInterruptionEvent = eventType === 'TAB_HIDDEN' || eventType === 'WINDOW_BLUR';
-      setLastEventType(eventType);
-      if (isInterruptionEvent) {
-        setDetectedCount((prev) => prev + 1);
-      }
+      setCounts((prev) => {
+        const base =
+          prev.attemptId === attemptId
+            ? prev
+            : { ...EMPTY_COUNTS, attemptId };
+        return {
+          ...base,
+          lastEventType: eventType,
+          detectedCount: isInterruptionEvent ? base.detectedCount + 1 : base.detectedCount,
+        };
+      });
 
       void recordAttemptIntegrityEvent(attemptId, {
         event_type: eventType,
@@ -71,12 +101,30 @@ export function useScreenIntegrityMonitor({
       })
         .then(() => {
           if (listenerActive && isInterruptionEvent) {
-            setRecordedCount((prev) => prev + 1);
+            setCounts((prev) => {
+              const base =
+                prev.attemptId === attemptId
+                  ? prev
+                  : { ...EMPTY_COUNTS, attemptId };
+              return {
+                ...base,
+                recordedCount: base.recordedCount + 1,
+              };
+            });
           }
         })
         .catch((err: unknown) => {
           if (listenerActive) {
-            setFailedCount((prev) => prev + 1);
+            setCounts((prev) => {
+              const base =
+                prev.attemptId === attemptId
+                  ? prev
+                  : { ...EMPTY_COUNTS, attemptId };
+              return {
+                ...base,
+                failedCount: base.failedCount + 1,
+              };
+            });
           }
           if (import.meta.env.DEV) {
             const status = err instanceof AuthApiError ? err.status : undefined;
@@ -98,6 +146,9 @@ export function useScreenIntegrityMonitor({
       const hidden = document.visibilityState === 'hidden';
 
       if (hidden) {
+        // Browsers often fire window.blur milliseconds before visibilitychange: hidden.
+        // Cancel any pending blur so a single tab switch records only TAB_HIDDEN.
+        clearPendingBlur();
         if (isTabHiddenRef.current) {
           return;
         }
@@ -108,6 +159,7 @@ export function useScreenIntegrityMonitor({
         return;
       }
 
+      clearPendingBlur();
       if (!isTabHiddenRef.current) {
         return;
       }
@@ -126,22 +178,48 @@ export function useScreenIntegrityMonitor({
       const now = Date.now();
       // Tab switching fires visibilitychange + blur together; avoid recording a duplicate blur when hidden.
       if (document.visibilityState === 'hidden' || isTabHiddenRef.current) {
+        clearPendingBlur();
         return;
       }
-      if (isWindowBlurredRef.current) {
+      if (isWindowBlurredRef.current || pendingBlurTimerRef.current !== null) {
         return;
       }
       if (now - lastTabEventAtRef.current < coalesceWindowMs) {
         return;
       }
-      isWindowBlurredRef.current = true;
-      blurredStartedAtRef.current = now;
-      lastFocusEventAtRef.current = now;
-      dispatchEvent('WINDOW_BLUR');
+      if (coalesceWindowMs <= 0) {
+        isWindowBlurredRef.current = true;
+        blurredStartedAtRef.current = now;
+        dispatchEvent('WINDOW_BLUR');
+        return;
+      }
+
+      // Defer WINDOW_BLUR briefly so a trailing visibilitychange: hidden or immediate focus supersedes it.
+      pendingBlurStartedAtRef.current = now;
+      pendingBlurTimerRef.current = window.setTimeout(() => {
+        const startedAt = pendingBlurStartedAtRef.current ?? Date.now();
+        pendingBlurTimerRef.current = null;
+        pendingBlurStartedAtRef.current = null;
+        if (
+          !listenerActive ||
+          document.visibilityState === 'hidden' ||
+          isTabHiddenRef.current ||
+          isWindowBlurredRef.current
+        ) {
+          return;
+        }
+        isWindowBlurredRef.current = true;
+        blurredStartedAtRef.current = startedAt;
+        dispatchEvent('WINDOW_BLUR');
+      }, coalesceWindowMs);
     };
 
     const handleWindowFocus = () => {
       if (!listenerActive) {
+        return;
+      }
+      if (pendingBlurTimerRef.current !== null) {
+        clearPendingBlur();
         return;
       }
       const now = Date.now();
@@ -152,7 +230,6 @@ export function useScreenIntegrityMonitor({
         blurredStartedAtRef.current !== null ? Math.max(0, now - blurredStartedAtRef.current) : 0;
       isWindowBlurredRef.current = false;
       blurredStartedAtRef.current = null;
-      lastFocusEventAtRef.current = now;
       dispatchEvent('WINDOW_FOCUS', { duration_ms: durationMs });
     };
 
@@ -162,6 +239,7 @@ export function useScreenIntegrityMonitor({
 
     return () => {
       listenerActive = false;
+      clearPendingBlur();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleWindowFocus);
@@ -172,12 +250,14 @@ export function useScreenIntegrityMonitor({
     };
   }, [attemptId, active, coalesceWindowMs]);
 
+  const scopedCounts = counts.attemptId === attemptId ? counts : EMPTY_COUNTS;
+
   return {
     status: active && Boolean(attemptId) ? 'active' : 'inactive',
-    interruptionCount: detectedCount,
-    detectedCount,
-    recordedCount,
-    failedCount,
-    lastEventType,
+    interruptionCount: scopedCounts.detectedCount,
+    detectedCount: scopedCounts.detectedCount,
+    recordedCount: scopedCounts.recordedCount,
+    failedCount: scopedCounts.failedCount,
+    lastEventType: scopedCounts.lastEventType,
   };
 }

@@ -71,7 +71,7 @@ describe('Authentication integration flows', () => {
 
     renderApp(['/register']);
 
-    await user.type(screen.getByLabelText('First name'), 'Ada');
+    await user.type(await screen.findByLabelText('First name'), 'Ada');
     await user.type(screen.getByLabelText('Last name'), 'Lovelace');
     await user.type(screen.getByLabelText('Email address'), 'candidate@example.com');
     await user.type(screen.getByLabelText('Password'), 'Str0ng!Pass99');
@@ -97,7 +97,7 @@ describe('Authentication integration flows', () => {
 
     renderApp(['/register']);
 
-    await user.click(screen.getByRole('radio', { name: 'Employer' }));
+    await user.click(await screen.findByRole('radio', { name: 'Employer' }));
     await user.type(screen.getByLabelText('First name'), 'Grace');
     await user.type(screen.getByLabelText('Last name'), 'Hopper');
     await user.type(screen.getByLabelText('Email address'), 'employer@example.com');
@@ -137,7 +137,7 @@ describe('Authentication integration flows', () => {
 
     renderApp(['/login']);
 
-    await user.type(screen.getByLabelText('Email address'), 'candidate@example.com');
+    await user.type(await screen.findByLabelText('Email address'), 'candidate@example.com');
     await user.type(screen.getByLabelText('Password'), 'Str0ng!Pass99');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
