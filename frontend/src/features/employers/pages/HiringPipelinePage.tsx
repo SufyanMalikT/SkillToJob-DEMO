@@ -32,6 +32,24 @@ const STAGES: Array<{ id: string; label: string }> = [
   { id: 'REJECTED', label: 'Rejected' },
 ];
 
+const STAGE_LABELS: Record<HiringStage, string> = {
+  SHORTLISTED: 'Shortlisted',
+  SCREENING: 'Screening',
+  INTERVIEW: 'Interview',
+  OFFER: 'Offer',
+  HIRED: 'Hired (Terminal)',
+  REJECTED: 'Rejected (Terminal)',
+};
+
+const ALLOWED_STAGE_TRANSITIONS: Record<HiringStage, HiringStage[]> = {
+  SHORTLISTED: ['SCREENING', 'REJECTED'],
+  SCREENING: ['INTERVIEW', 'REJECTED'],
+  INTERVIEW: ['OFFER', 'REJECTED'],
+  OFFER: ['HIRED', 'REJECTED'],
+  HIRED: [],
+  REJECTED: [],
+};
+
 function getStageBadgeColor(stage: HiringStage): string {
   switch (stage) {
     case 'HIRED':
@@ -81,6 +99,7 @@ export function HiringPipelinePage() {
   // Note form state
   const [newNoteContent, setNewNoteContent] = useState('');
   const [noteSubmitting, setNoteSubmitting] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingNoteContent, setEditingNoteContent] = useState('');
 
@@ -157,6 +176,11 @@ export function HiringPipelinePage() {
 
   const openCandidateDrawer = (candidateId: string) => {
     setSelectedCandidateId(candidateId);
+    setStageUpdateError(null);
+    setNoteError(null);
+    setNewNoteContent('');
+    setEditingNoteId(null);
+    setEditingNoteContent('');
     void loadCandidateDetail(candidateId);
   };
 
@@ -166,6 +190,11 @@ export function HiringPipelinePage() {
     setAuditHistory([]);
     setRecruiterNotes([]);
     setDrawerError(null);
+    setStageUpdateError(null);
+    setNoteError(null);
+    setNewNoteContent('');
+    setEditingNoteId(null);
+    setEditingNoteContent('');
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -224,6 +253,7 @@ export function HiringPipelinePage() {
     if (!selectedCandidateId || !newNoteContent.trim() || noteSubmitting) return;
 
     setNoteSubmitting(true);
+    setNoteError(null);
     try {
       await createRecruiterNote(selectedCandidateId, newNoteContent.trim());
       if (!isMountedRef.current) return;
@@ -234,7 +264,7 @@ export function HiringPipelinePage() {
       setReloadTick((prev) => prev + 1);
     } catch (err) {
       if (!isMountedRef.current) return;
-      setDrawerError(err instanceof AuthApiError ? err.message : 'Failed to add recruiter note.');
+      setNoteError(err instanceof AuthApiError ? err.message : 'Failed to add recruiter note.');
     } finally {
       if (isMountedRef.current) {
         setNoteSubmitting(false);
@@ -244,6 +274,7 @@ export function HiringPipelinePage() {
 
   const handleUpdateNote = async (noteId: string) => {
     if (!selectedCandidateId || !editingNoteContent.trim()) return;
+    setNoteError(null);
     try {
       await updateRecruiterNote(selectedCandidateId, noteId, editingNoteContent.trim());
       if (!isMountedRef.current) return;
@@ -254,12 +285,13 @@ export function HiringPipelinePage() {
       setRecruiterNotes(notesRes.results);
     } catch (err) {
       if (!isMountedRef.current) return;
-      setDrawerError(err instanceof AuthApiError ? err.message : 'Failed to update recruiter note.');
+      setNoteError(err instanceof AuthApiError ? err.message : 'Failed to update recruiter note.');
     }
   };
 
   const handleDeleteNote = async (noteId: string) => {
     if (!selectedCandidateId) return;
+    setNoteError(null);
     try {
       await deleteRecruiterNote(selectedCandidateId, noteId);
       if (!isMountedRef.current) return;
@@ -269,7 +301,7 @@ export function HiringPipelinePage() {
       setReloadTick((prev) => prev + 1);
     } catch (err) {
       if (!isMountedRef.current) return;
-      setDrawerError(err instanceof AuthApiError ? err.message : 'Failed to delete recruiter note.');
+      setNoteError(err instanceof AuthApiError ? err.message : 'Failed to delete recruiter note.');
     }
   };
 
@@ -537,32 +569,44 @@ export function HiringPipelinePage() {
                   ) : (
                     <>
                       {stageUpdateError && (
-                        <p className="text-xs font-medium text-rose-300">{stageUpdateError}</p>
+                        <p role="alert" className="text-xs font-medium text-rose-300">
+                          {stageUpdateError}
+                        </p>
                       )}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs font-medium text-ink-secondary mb-1">
+                          <label
+                            htmlFor="pipeline-stage-select"
+                            className="block text-xs font-medium text-ink-secondary mb-1"
+                          >
                             Hiring Stage
                           </label>
                           <select
+                            id="pipeline-stage-select"
                             value={targetStage}
                             onChange={(e) => setTargetStage(e.target.value as HiringStage)}
                             className="w-full rounded-[var(--radius-control)] border border-line-subtle bg-elevated px-3 py-2 text-sm text-ink-primary focus:border-accent-primary focus:outline-none"
                           >
-                            <option value="SHORTLISTED">Shortlisted</option>
-                            <option value="SCREENING">Screening</option>
-                            <option value="INTERVIEW">Interview</option>
-                            <option value="OFFER">Offer</option>
-                            <option value="HIRED">Hired (Terminal)</option>
-                            <option value="REJECTED">Rejected (Terminal)</option>
+                            <option value={selectedPipelineRecord.stage}>
+                              {STAGE_LABELS[selectedPipelineRecord.stage]} (Current)
+                            </option>
+                            {ALLOWED_STAGE_TRANSITIONS[selectedPipelineRecord.stage].map((nextStage) => (
+                              <option key={nextStage} value={nextStage}>
+                                {STAGE_LABELS[nextStage]}
+                              </option>
+                            ))}
                           </select>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-ink-secondary mb-1">
+                          <label
+                            htmlFor="pipeline-decision-reason"
+                            className="block text-xs font-medium text-ink-secondary mb-1"
+                          >
                             Decision / Reason Note
                           </label>
                           <input
+                            id="pipeline-decision-reason"
                             type="text"
                             value={decisionReason}
                             onChange={(e) => setDecisionReason(e.target.value)}
@@ -588,8 +632,15 @@ export function HiringPipelinePage() {
                     Notes are private to your recruiting account and never visible to candidates.
                   </p>
 
+                  {noteError && (
+                    <p role="alert" className="text-xs font-medium text-rose-300">
+                      {noteError}
+                    </p>
+                  )}
+
                   <form onSubmit={handleCreateNote} className="space-y-3">
                     <textarea
+                      aria-label="New private recruiter note"
                       rows={2}
                       value={newNoteContent}
                       onChange={(e) => setNewNoteContent(e.target.value)}
@@ -610,6 +661,7 @@ export function HiringPipelinePage() {
                           {editingNoteId === note.id ? (
                             <div className="space-y-2">
                               <textarea
+                                aria-label="Edit private recruiter note"
                                 rows={2}
                                 value={editingNoteContent}
                                 onChange={(e) => setEditingNoteContent(e.target.value)}
@@ -626,6 +678,7 @@ export function HiringPipelinePage() {
                                 <Button
                                   variant="primary"
                                   size="sm"
+                                  disabled={!editingNoteContent.trim()}
                                   onClick={() => void handleUpdateNote(note.id)}
                                 >
                                   Save

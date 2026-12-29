@@ -159,6 +159,33 @@ function resolveCandidateById(rawId: string): {
   return { user: undefined, profile: undefined };
 }
 
+function resolveEligibleCandidate(rawId: string): {
+  user: UserRecord;
+  profile: CandidateProfileRecord;
+} | null {
+  const { user, profile } = resolveCandidateById(rawId);
+  if (
+    !user ||
+    !profile ||
+    user.role !== 'CANDIDATE' ||
+    !user.is_active ||
+    profile.visibility === 'PRIVATE'
+  ) {
+    return null;
+  }
+  return { user, profile };
+}
+
+function countEmployerNotesForCandidate(employerId: string, candidateId: string): number {
+  let count = 0;
+  for (const note of store.employerRecruiterNotes.values()) {
+    if (note.employer_id === employerId && note.candidate_id === candidateId) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function findShortlistEntry(
   employerId: string,
   candidateId: string,
@@ -1098,18 +1125,13 @@ employerRouter.post(
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user, profile } = resolveCandidateById(rawId);
+    const eligible = resolveEligibleCandidate(rawId);
 
-    if (
-      !user ||
-      !profile ||
-      user.role !== 'CANDIDATE' ||
-      !user.is_active ||
-      profile.visibility === 'PRIVATE'
-    ) {
+    if (!eligible) {
       res.status(404).json({ detail: 'Candidate not found.' });
       return;
     }
+    const { user, profile } = eligible;
 
     const employerId = req.user!.id;
     if (findShortlistEntry(employerId, user.id)) {
@@ -1143,6 +1165,15 @@ const VALID_STAGES = new Set<HiringStage>([
   'HIRED',
   'REJECTED',
 ]);
+
+const ALLOWED_STAGE_TRANSITIONS: Record<HiringStage, ReadonlySet<HiringStage>> = {
+  SHORTLISTED: new Set<HiringStage>(['SCREENING', 'REJECTED']),
+  SCREENING: new Set<HiringStage>(['INTERVIEW', 'REJECTED']),
+  INTERVIEW: new Set<HiringStage>(['OFFER', 'REJECTED']),
+  OFFER: new Set<HiringStage>(['HIRED', 'REJECTED']),
+  HIRED: new Set<HiringStage>(),
+  REJECTED: new Set<HiringStage>(),
+};
 
 function getOrCreatePipelineRecord(
   employerId: string,
@@ -1210,14 +1241,19 @@ employerRouter.get(
 
     const q = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
 
-    const ownedRecords: EmployerPipelineRecord[] = [];
+    const ownedRecords: Array<{ rec: EmployerPipelineRecord; order: number }> = [];
+    let index = 0;
     for (const rec of store.employerPipelines.values()) {
       if (rec.employer_id === employerId) {
-        ownedRecords.push(rec);
+        ownedRecords.push({ rec, order: index });
       }
+      index += 1;
     }
 
-    ownedRecords.sort((a, b) => b.stage_updated_at.localeCompare(a.stage_updated_at));
+    ownedRecords.sort(
+      (a, b) =>
+        b.rec.stage_updated_at.localeCompare(a.rec.stage_updated_at) || b.order - a.order,
+    );
 
     const results: Array<
       EmployerPipelineRecord & {
@@ -1227,7 +1263,7 @@ employerRouter.get(
       }
     > = [];
 
-    for (const rec of ownedRecords) {
+    for (const { rec } of ownedRecords) {
       const user = store.users.get(rec.candidate_id);
       if (!user || !user.is_active || user.role !== 'CANDIDATE') {
         continue;
@@ -1243,7 +1279,10 @@ employerRouter.get(
 
       if (q) {
         const fullName = `${user.first_name} ${user.last_name}`.toLowerCase();
-        const inName = fullName.includes(q) || user.first_name.toLowerCase().includes(q) || user.last_name.toLowerCase().includes(q);
+        const inName =
+          fullName.includes(q) ||
+          user.first_name.toLowerCase().includes(q) ||
+          user.last_name.toLowerCase().includes(q);
         const inHeadline = profile.headline.toLowerCase().includes(q);
         const inLocation = profile.location.toLowerCase().includes(q);
         const inBio = profile.bio.toLowerCase().includes(q);
@@ -1252,20 +1291,11 @@ employerRouter.get(
         }
       }
 
-      let notesCount = 0;
-      for (const note of store.employerRecruiterNotes.values()) {
-        if (note.employer_id === employerId && note.candidate_id === user.id) {
-          notesCount += 1;
-        }
-      }
-
-      const isShortlisted = Boolean(findShortlistEntry(employerId, user.id));
-
       results.push({
         ...rec,
         candidate_summary: buildSanitizedCandidateSummary(user, profile),
-        notes_count: notesCount,
-        is_shortlisted: isShortlisted,
+        notes_count: countEmployerNotesForCandidate(employerId, user.id),
+        is_shortlisted: Boolean(findShortlistEntry(employerId, user.id)),
       });
     }
 
@@ -1286,32 +1316,33 @@ employerRouter.get(
 
 /**
  * GET /api/v1/employer/pipeline/:candidateId/
+ *
+ * Returns an existing employer-owned pipeline record for an eligible candidate.
+ * Never creates pipeline records.
  */
 employerRouter.get(
   '/pipeline/:candidateId/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user, profile } = resolveCandidateById(rawId);
-    if (!user || !profile || profile.visibility === 'PRIVATE') {
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
       res.status(404).json({ detail: 'Candidate not found.' });
       return;
     }
+    const { user, profile } = eligible;
 
     const employerId = req.user!.id;
-    const record = getOrCreatePipelineRecord(employerId, user.id);
-
-    let notesCount = 0;
-    for (const note of store.employerRecruiterNotes.values()) {
-      if (note.employer_id === employerId && note.candidate_id === user.id) {
-        notesCount += 1;
-      }
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
     }
 
     res.status(200).json({
       ...record,
       candidate_summary: buildSanitizedCandidateSummary(user, profile),
-      notes_count: notesCount,
+      notes_count: countEmployerNotesForCandidate(employerId, user.id),
       is_shortlisted: Boolean(findShortlistEntry(employerId, user.id)),
     });
   },
@@ -1319,41 +1350,119 @@ employerRouter.get(
 
 /**
  * PATCH /api/v1/employer/pipeline/:candidateId/stage/
+ *
+ * Transitions an existing employer-owned pipeline record according to ALLOWED_STAGE_TRANSITIONS.
+ * Never creates pipeline records.
  */
 employerRouter.patch(
   '/pipeline/:candidateId/stage/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user, profile } = resolveCandidateById(rawId);
-    if (!user || !profile) {
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
       res.status(404).json({ detail: 'Candidate not found.' });
       return;
     }
+    const { user, profile } = eligible;
 
     const employerId = req.user!.id;
-    const record = getOrCreatePipelineRecord(employerId, user.id);
-
-    if (record.stage === 'HIRED' || record.stage === 'REJECTED') {
-      res.status(400).json({
-        detail: 'Cannot change stage of a candidate who has reached a terminal decision (HIRED or REJECTED).',
-      });
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
       return;
     }
 
-    const body = req.body as Record<string, unknown>;
-    const rawStage = body?.stage;
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      res.status(400).json({ detail: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const rawStage = body.stage;
     if (typeof rawStage !== 'string' || !VALID_STAGES.has(rawStage as HiringStage)) {
       res.status(400).json({ stage: ['Invalid hiring stage choice.'] });
       return;
     }
     const toStage = rawStage as HiringStage;
-    const reason = typeof body?.decision_reason === 'string' ? body.decision_reason.trim() : null;
 
+    // Validate decision_reason if supplied
+    let reason: string | null = null;
+    if (body.decision_reason !== undefined && body.decision_reason !== null) {
+      if (typeof body.decision_reason !== 'string') {
+        res.status(400).json({ decision_reason: ['Decision reason must be a string.'] });
+        return;
+      }
+      const trimmedReason = body.decision_reason.trim();
+      if (trimmedReason.length > 2000) {
+        res.status(400).json({
+          decision_reason: ['Decision reason cannot exceed 2000 characters.'],
+        });
+        return;
+      }
+      reason = trimmedReason || null;
+    }
+
+    // Validate optional explicit decision field against target stage to reject contradictions
+    if (body.decision !== undefined && body.decision !== null) {
+      if (body.decision !== 'HIRED' && body.decision !== 'REJECTED') {
+        res.status(400).json({ decision: ['Invalid hiring decision choice.'] });
+        return;
+      }
+      if (toStage === 'HIRED' && body.decision !== 'HIRED') {
+        res.status(400).json({
+          decision: ['Contradictory hiring decision: HIRED stage requires HIRED decision.'],
+        });
+        return;
+      }
+      if (toStage === 'REJECTED' && body.decision !== 'REJECTED') {
+        res.status(400).json({
+          decision: ['Contradictory hiring decision: REJECTED stage requires REJECTED decision.'],
+        });
+        return;
+      }
+      if (toStage !== 'HIRED' && toStage !== 'REJECTED') {
+        res.status(400).json({
+          decision: ['Contradictory hiring decision: decision can only be recorded for HIRED or REJECTED stages.'],
+        });
+        return;
+      }
+    }
+
+    // Enforce terminal state immutability before same-stage or transition checks
+    if (record.stage === 'HIRED' || record.stage === 'REJECTED') {
+      res.status(400).json({
+        detail:
+          'Cannot change stage of a candidate who has reached a terminal decision (HIRED or REJECTED).',
+      });
+      return;
+    }
+
+    // Defensive check against contradictory stored decision
+    if (record.decision !== null) {
+      res.status(400).json({
+        detail: 'Cannot change stage when a hiring decision has already been recorded.',
+      });
+      return;
+    }
+
+    // Idempotent duplicate request on non-terminal stage: return current record without new audit event
     if (toStage === record.stage) {
       res.status(200).json({
         ...record,
         candidate_summary: buildSanitizedCandidateSummary(user, profile),
+        notes_count: countEmployerNotesForCandidate(employerId, user.id),
+        is_shortlisted: Boolean(findShortlistEntry(employerId, user.id)),
+      });
+      return;
+    }
+
+    // Enforce explicit stage transition matrix
+    if (!ALLOWED_STAGE_TRANSITIONS[record.stage].has(toStage)) {
+      res.status(400).json({
+        detail: `Invalid stage transition from ${record.stage} to ${toStage}.`,
+        stage: [`Cannot transition from ${record.stage} to ${toStage}.`],
       });
       return;
     }
@@ -1361,7 +1470,11 @@ employerRouter.patch(
     const fromStage = record.stage;
     const ts = nowIso();
     const isTerminal = toStage === 'HIRED' || toStage === 'REJECTED';
-    const decision: HiringDecision = isTerminal ? (toStage === 'HIRED' ? 'HIRED' : 'REJECTED') : record.decision;
+    const decision: HiringDecision = isTerminal
+      ? toStage === 'HIRED'
+        ? 'HIRED'
+        : 'REJECTED'
+      : null;
 
     record.stage = toStage;
     record.decision = decision;
@@ -1390,30 +1503,53 @@ employerRouter.patch(
     res.status(200).json({
       ...record,
       candidate_summary: buildSanitizedCandidateSummary(user, profile),
+      notes_count: countEmployerNotesForCandidate(employerId, user.id),
+      is_shortlisted: Boolean(findShortlistEntry(employerId, user.id)),
     });
   },
 );
 
 /**
  * GET /api/v1/employer/pipeline/:candidateId/history/
+ *
+ * Returns audit history for an existing employer-owned pipeline record.
  */
 employerRouter.get(
   '/pipeline/:candidateId/history/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user } = resolveCandidateById(rawId);
-    const canonicalCandidateId = user ? user.id : rawId;
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+    const { user } = eligible;
     const employerId = req.user!.id;
-
-    const audits: EmployerPipelineAuditRecord[] = [];
-    for (const audit of store.employerPipelineAudits.values()) {
-      if (audit.employer_id === employerId && audit.candidate_id === canonicalCandidateId) {
-        audits.push(audit);
-      }
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
     }
 
-    audits.sort((a, b) => b.recorded_at.localeCompare(a.recorded_at));
+    const auditsWithOrder: Array<{ audit: EmployerPipelineAuditRecord; order: number }> = [];
+    let index = 0;
+    for (const audit of store.employerPipelineAudits.values()) {
+      if (
+        audit.employer_id === employerId &&
+        audit.candidate_id === user.id &&
+        audit.pipeline_id === record.id
+      ) {
+        auditsWithOrder.push({ audit, order: index });
+      }
+      index += 1;
+    }
+
+    auditsWithOrder.sort(
+      (a, b) =>
+        b.audit.recorded_at.localeCompare(a.audit.recorded_at) || b.order - a.order,
+    );
+    const audits = auditsWithOrder.map((entry) => entry.audit);
 
     res.status(200).json({
       count: audits.length,
@@ -1424,24 +1560,40 @@ employerRouter.get(
 
 /**
  * GET /api/v1/employer/pipeline/:candidateId/notes/
+ *
+ * Lists recruiter-private notes for an existing employer-owned pipeline record.
  */
 employerRouter.get(
   '/pipeline/:candidateId/notes/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user } = resolveCandidateById(rawId);
-    const canonicalCandidateId = user ? user.id : rawId;
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+    const { user } = eligible;
     const employerId = req.user!.id;
-
-    const notes: EmployerRecruiterNoteRecord[] = [];
-    for (const note of store.employerRecruiterNotes.values()) {
-      if (note.employer_id === employerId && note.candidate_id === canonicalCandidateId) {
-        notes.push(note);
-      }
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
     }
 
-    notes.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const notesWithOrder: Array<{ note: EmployerRecruiterNoteRecord; order: number }> = [];
+    let index = 0;
+    for (const note of store.employerRecruiterNotes.values()) {
+      if (note.employer_id === employerId && note.candidate_id === user.id) {
+        notesWithOrder.push({ note, order: index });
+      }
+      index += 1;
+    }
+
+    notesWithOrder.sort(
+      (a, b) => b.note.created_at.localeCompare(a.note.created_at) || b.order - a.order,
+    );
+    const notes = notesWithOrder.map((entry) => entry.note);
 
     res.status(200).json({
       count: notes.length,
@@ -1452,23 +1604,37 @@ employerRouter.get(
 
 /**
  * POST /api/v1/employer/pipeline/:candidateId/notes/
+ *
+ * Creates a recruiter-private note for an existing employer-owned pipeline record.
+ * Never creates pipeline records.
  */
 employerRouter.post(
   '/pipeline/:candidateId/notes/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.candidateId).trim();
-    const { user, profile } = resolveCandidateById(rawId);
-    if (!user || !profile) {
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
       res.status(404).json({ detail: 'Candidate not found.' });
       return;
     }
+    const { user } = eligible;
 
     const employerId = req.user!.id;
-    getOrCreatePipelineRecord(employerId, user.id);
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
+    }
 
-    const body = req.body as Record<string, unknown>;
-    const contentRaw = body?.content;
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      res.status(400).json({ detail: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const contentRaw = body.content;
     if (typeof contentRaw !== 'string' || !contentRaw.trim()) {
       res.status(400).json({ content: ['Note content cannot be blank.'] });
       return;
@@ -1496,22 +1662,44 @@ employerRouter.post(
 
 /**
  * PATCH /api/v1/employer/pipeline/:candidateId/notes/:noteId/
+ *
+ * Updates a recruiter-private note owned by the authenticated employer and matching the route candidate.
  */
 employerRouter.patch(
   '/pipeline/:candidateId/notes/:noteId/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+    const { user } = eligible;
+
+    const employerId = req.user!.id;
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
+    }
+
     const noteId = String(req.params.noteId).trim();
     const note = store.employerRecruiterNotes.get(noteId);
-    const employerId = req.user!.id;
 
-    if (!note || note.employer_id !== employerId) {
+    if (!note || note.employer_id !== employerId || note.candidate_id !== user.id) {
       res.status(404).json({ detail: 'Note not found.' });
       return;
     }
 
-    const body = req.body as Record<string, unknown>;
-    const contentRaw = body?.content;
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      res.status(400).json({ detail: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const contentRaw = body.content;
     if (typeof contentRaw !== 'string' || !contentRaw.trim()) {
       res.status(400).json({ content: ['Note content cannot be blank.'] });
       return;
@@ -1531,16 +1719,32 @@ employerRouter.patch(
 
 /**
  * DELETE /api/v1/employer/pipeline/:candidateId/notes/:noteId/
+ *
+ * Deletes a recruiter-private note owned by the authenticated employer and matching the route candidate.
  */
 employerRouter.delete(
   '/pipeline/:candidateId/notes/:noteId/',
   requireRole('EMPLOYER'),
   (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const eligible = resolveEligibleCandidate(rawId);
+    if (!eligible) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+    const { user } = eligible;
+
+    const employerId = req.user!.id;
+    const record = findEmployerPipeline(employerId, user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Pipeline record not found.' });
+      return;
+    }
+
     const noteId = String(req.params.noteId).trim();
     const note = store.employerRecruiterNotes.get(noteId);
-    const employerId = req.user!.id;
 
-    if (!note || note.employer_id !== employerId) {
+    if (!note || note.employer_id !== employerId || note.candidate_id !== user.id) {
       res.status(404).json({ detail: 'Note not found.' });
       return;
     }
@@ -1586,46 +1790,15 @@ employerRouter.get(
   '/candidates/:id/passport/',
   (req: AuthenticatedRequest, res: Response) => {
     const rawId = String(req.params.id).trim();
+    const eligible = resolveEligibleCandidate(rawId);
 
-    // 1. Try matching by user.id first
-    let user = store.users.get(rawId);
-    let profile: CandidateProfileRecord | undefined;
-
-    if (user) {
-      if (user.role !== 'CANDIDATE' || !user.is_active) {
-        res.status(404).json({ detail: 'Candidate not found.' });
-        return;
-      }
-      for (const p of store.profiles.values()) {
-        if (p.userId === user.id) {
-          profile = p;
-          break;
-        }
-      }
-    } else {
-      // 2. Try matching by profile.id
-      profile = store.profiles.get(rawId);
-      if (profile) {
-        user = store.users.get(profile.userId);
-        if (!user || user.role !== 'CANDIDATE' || !user.is_active) {
-          res.status(404).json({ detail: 'Candidate not found.' });
-          return;
-        }
-      }
-    }
-
-    if (!user || !profile) {
+    if (!eligible) {
       res.status(404).json({ detail: 'Candidate not found.' });
       return;
     }
+    const { user, profile } = eligible;
 
-    // 3. Strict privacy check: PRIVATE profiles return 404
-    if (profile.visibility === 'PRIVATE') {
-      res.status(404).json({ detail: 'Candidate not found.' });
-      return;
-    }
-
-    // 4. Return sanitized passport with employer-scoped shortlist indicator
+    // Return sanitized passport with employer-scoped shortlist indicator
     const isShortlisted =
       req.user!.role === 'EMPLOYER'
         ? Boolean(findShortlistEntry(req.user!.id, user.id))
