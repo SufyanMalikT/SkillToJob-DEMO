@@ -15,6 +15,7 @@ import type {
   AvailabilityStatus,
   EmployerCandidate,
   EmployerCandidateSearchResponse,
+  EmployerDiscoverySort,
 } from '../types';
 import { CandidateCard } from '../components/CandidateCard';
 import { TalentSearchFilters } from '../components/TalentSearchFilters';
@@ -30,6 +31,14 @@ const VALID_DIFFICULTIES = new Set<AssessmentDifficulty>([
   'INTERMEDIATE',
   'ADVANCED',
   'EXPERT',
+]);
+
+const VALID_SORTS = new Set<EmployerDiscoverySort>([
+  'verified_skills',
+  'evidence_count',
+  'recent_verified',
+  'experience',
+  'best_score',
 ]);
 
 function parseSearchFilters(searchParams: URLSearchParams) {
@@ -53,7 +62,9 @@ function parseSearchFilters(searchParams: URLSearchParams) {
   const rawMinExp = searchParams.get('min_experience');
   const parsedMinExp = rawMinExp !== null && rawMinExp !== '' ? Number(rawMinExp) : Number.NaN;
   const minExperience: number | '' =
-    !Number.isNaN(parsedMinExp) && parsedMinExp >= 0 ? parsedMinExp : '';
+    Number.isFinite(parsedMinExp) && parsedMinExp >= 0 && parsedMinExp <= 60
+      ? parsedMinExp
+      : '';
 
   const rawDifficulty = searchParams.get('difficulty') ?? '';
   const difficulty: AssessmentDifficulty | '' = VALID_DIFFICULTIES.has(
@@ -61,6 +72,11 @@ function parseSearchFilters(searchParams: URLSearchParams) {
   )
     ? (rawDifficulty as AssessmentDifficulty)
     : '';
+
+  const verifiedOnly = searchParams.get('verified_only') === 'true';
+
+  const rawSort = (searchParams.get('sort') ?? '').trim().toLowerCase() as EmployerDiscoverySort;
+  const sort: EmployerDiscoverySort = VALID_SORTS.has(rawSort) ? rawSort : 'verified_skills';
 
   const rawPage = Number(searchParams.get('page'));
   const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
@@ -73,6 +89,8 @@ function parseSearchFilters(searchParams: URLSearchParams) {
     availability,
     minExperience,
     difficulty,
+    verifiedOnly,
+    sort,
     page,
   };
 }
@@ -95,6 +113,8 @@ export function TalentDiscoveryPage() {
         availability: parsed.availability,
         minExperience: parsed.minExperience,
         difficulty: parsed.difficulty,
+        verifiedOnly: parsed.verifiedOnly,
+        sort: parsed.sort,
         page: parsed.page,
       }),
     [
@@ -104,6 +124,8 @@ export function TalentDiscoveryPage() {
       parsed.availability,
       parsed.minExperience,
       parsed.difficulty,
+      parsed.verifiedOnly,
+      parsed.sort,
       parsed.page,
     ],
   );
@@ -154,6 +176,8 @@ export function TalentDiscoveryPage() {
           availability: parsed.availability,
           min_experience: parsed.minExperience,
           difficulty: parsed.difficulty,
+          verified_only: parsed.verifiedOnly,
+          sort: parsed.sort,
           page: parsed.page,
           page_size: 10,
         });
@@ -206,6 +230,8 @@ export function TalentDiscoveryPage() {
     parsed.availability,
     parsed.minExperience,
     parsed.difficulty,
+    parsed.verifiedOnly,
+    parsed.sort,
     parsed.page,
     requestKey,
     searchParams,
@@ -219,14 +245,30 @@ export function TalentDiscoveryPage() {
     availability?: AvailabilityStatus | '';
     min_experience?: number | '';
     difficulty?: AssessmentDifficulty | '';
+    verified_only?: boolean;
+    sort?: EmployerDiscoverySort;
     page?: number;
   }) => {
     const next = new URLSearchParams(searchParams);
+    const isFilterOrSortUpdate =
+      updates.q !== undefined ||
+      updates.skills !== undefined ||
+      updates.skill_match !== undefined ||
+      updates.availability !== undefined ||
+      updates.min_experience !== undefined ||
+      updates.difficulty !== undefined ||
+      updates.verified_only !== undefined ||
+      updates.sort !== undefined;
 
     if (updates.q !== undefined) {
       if (updates.q) next.set('q', updates.q);
       else next.delete('q');
+    } else if (isFilterOrSortUpdate && searchInput.trim() !== parsed.q) {
+      const trimmedDraftQ = searchInput.trim();
+      if (trimmedDraftQ) next.set('q', trimmedDraftQ);
+      else next.delete('q');
     }
+
     if (updates.skills !== undefined) {
       if (updates.skills) next.set('skills', updates.skills);
       else next.delete('skills');
@@ -240,12 +282,28 @@ export function TalentDiscoveryPage() {
       else next.delete('availability');
     }
     if (updates.min_experience !== undefined) {
-      if (updates.min_experience !== '') next.set('min_experience', String(updates.min_experience));
-      else next.delete('min_experience');
+      if (
+        updates.min_experience !== '' &&
+        Number.isFinite(updates.min_experience) &&
+        updates.min_experience >= 0 &&
+        updates.min_experience <= 60
+      ) {
+        next.set('min_experience', String(updates.min_experience));
+      } else {
+        next.delete('min_experience');
+      }
     }
     if (updates.difficulty !== undefined) {
       if (updates.difficulty) next.set('difficulty', updates.difficulty);
       else next.delete('difficulty');
+    }
+    if (updates.verified_only !== undefined) {
+      if (updates.verified_only) next.set('verified_only', 'true');
+      else next.delete('verified_only');
+    }
+    if (updates.sort !== undefined) {
+      if (updates.sort !== 'verified_skills') next.set('sort', updates.sort);
+      else next.delete('sort');
     }
     if (updates.page !== undefined) {
       if (updates.page > 1) next.set('page', String(updates.page));
@@ -345,7 +403,8 @@ export function TalentDiscoveryPage() {
       parsed.skills ||
       parsed.availability ||
       parsed.minExperience !== '' ||
-      parsed.difficulty,
+      parsed.difficulty ||
+      parsed.verifiedOnly,
   );
 
   return (
@@ -396,6 +455,14 @@ export function TalentDiscoveryPage() {
         difficulty={parsed.difficulty}
         onDifficultyChange={(diff) => {
           updateSearchParams({ difficulty: diff, page: 1 });
+        }}
+        verifiedOnly={parsed.verifiedOnly}
+        onVerifiedOnlyChange={(val) => {
+          updateSearchParams({ verified_only: val, page: 1 });
+        }}
+        sort={parsed.sort}
+        onSortChange={(nextSort) => {
+          updateSearchParams({ sort: nextSort, page: 1 });
         }}
         onApplyFilters={handleApplyFilters}
         onResetFilters={handleResetFilters}

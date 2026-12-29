@@ -110,6 +110,13 @@ function NavIcon({ path }: { path: string }) {
           <path d="M12 16h.01" />
         </svg>
       );
+    case 'pipeline':
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 2v20" />
+          <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+        </svg>
+      );
     case 'account':
     default:
       return (
@@ -197,6 +204,8 @@ export function AppLayout() {
           ? [
               { to: '/employer/talent', label: 'Talent Discovery', icon: <NavIcon path="talent" /> },
               { to: '/employer/shortlist', label: 'Shortlist', icon: <NavIcon path="shortlist" /> },
+              { to: '/employer/pipeline', label: 'Hiring Pipeline', icon: <NavIcon path="pipeline" /> },
+              { to: '/employer/company', label: 'Company Profile', icon: <NavIcon path="employers" /> },
             ]
           : []),
         ...(user.role === 'ADMIN'

@@ -4,6 +4,8 @@ import { Router } from 'express';
 import { requireAuth, requireRole, type AuthenticatedRequest } from './auth.ts';
 import {
   expireStaleAttempts,
+  findEmployerProfileByEmployerId,
+  findEmployerPipeline,
   nowIso,
   reconcileAllCandidateAssessments,
   store,
@@ -11,11 +13,99 @@ import {
   type AvailabilityStatus,
   type CandidateProfileRecord,
   type CandidateSkillRecord,
+  type EmployerProfileRecord,
   type EmployerShortlistRecord,
+  type EmployerPipelineRecord,
+  type EmployerPipelineAuditRecord,
+  type EmployerRecruiterNoteRecord,
+  type HiringStage,
+  type HiringDecision,
   type SkillEvidenceRecord,
   type SkillRecord,
   type UserRecord,
 } from './store.ts';
+
+const COMPANY_PROFILE_MAX_LENGTHS = {
+  company_name: 120,
+  website_url: 255,
+  industry: 100,
+  company_size: 60,
+  location: 120,
+  description: 2000,
+} as const;
+
+type EmployerDiscoverySort =
+  | 'verified_skills'
+  | 'evidence_count'
+  | 'recent_verified'
+  | 'experience'
+  | 'best_score';
+
+const VALID_DISCOVERY_SORTS = new Set<EmployerDiscoverySort>([
+  'verified_skills',
+  'evidence_count',
+  'recent_verified',
+  'experience',
+  'best_score',
+]);
+
+function isValidHttpUrl(value: string): boolean {
+  if (/\s/.test(value)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function computeCompanyProfileCompleteness(profile?: EmployerProfileRecord): {
+  company_profile_completed: boolean;
+  company_profile_completion_percentage: number;
+} {
+  if (!profile) {
+    return {
+      company_profile_completed: false,
+      company_profile_completion_percentage: 0,
+    };
+  }
+
+  const trackedFields = [
+    profile.company_name,
+    profile.website_url,
+    profile.industry,
+    profile.company_size,
+    profile.location,
+    profile.description,
+  ];
+  const filledCount = trackedFields.filter((val) => val.trim().length > 0).length;
+  const percentage = Math.round((filledCount / trackedFields.length) * 100);
+
+  return {
+    company_profile_completed: filledCount === trackedFields.length,
+    company_profile_completion_percentage: percentage,
+  };
+}
+
+function serializeEmployerProfile(employerId: string, profile?: EmployerProfileRecord) {
+  const completeness = computeCompanyProfileCompleteness(profile);
+  return {
+    id: profile?.id ?? null,
+    employer_id: employerId,
+    company_name: profile?.company_name ?? '',
+    website_url: profile?.website_url ?? '',
+    industry: profile?.industry ?? '',
+    company_size: profile?.company_size ?? '',
+    location: profile?.location ?? '',
+    description: profile?.description ?? '',
+    created_at: profile?.created_at ?? null,
+    updated_at: profile?.updated_at ?? null,
+    has_profile: Boolean(profile),
+    ...completeness,
+  };
+}
 
 function serializeSkillMeta(
   skillId: string,
@@ -362,9 +452,208 @@ export const employerRouter = Router();
 employerRouter.use(requireAuth, requireRole('EMPLOYER', 'ADMIN'));
 
 /**
+ * GET /api/v1/employer/profile/
+ *
+ * Returns the authenticated EMPLOYER's company profile (or empty defaults if not yet created).
+ */
+employerRouter.get(
+  '/profile/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const employerId = req.user!.id;
+    const profile = findEmployerProfileByEmployerId(employerId);
+    res.status(200).json(serializeEmployerProfile(employerId, profile));
+  },
+);
+
+/**
+ * PUT /api/v1/employer/profile/
+ *
+ * Creates or updates the authenticated EMPLOYER's company profile.
+ * Never trusts client-supplied employer IDs.
+ */
+employerRouter.put(
+  '/profile/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      res.status(400).json({ detail: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const errors: Record<string, string[]> = {};
+
+    const extractStringField = (
+      field: keyof typeof COMPANY_PROFILE_MAX_LENGTHS,
+      label: string,
+      required = false,
+    ): string => {
+      const raw = body[field];
+      if (raw === undefined || raw === null) {
+        if (required) {
+          errors[field] = [`${label} is required.`];
+        }
+        return '';
+      }
+      if (typeof raw !== 'string') {
+        errors[field] = [`${label} must be a string.`];
+        return '';
+      }
+      const trimmed = raw.trim();
+      if (required && !trimmed) {
+        errors[field] = [`${label} cannot be blank.`];
+        return '';
+      }
+      const maxLen = COMPANY_PROFILE_MAX_LENGTHS[field];
+      if (trimmed.length > maxLen) {
+        errors[field] = [`${label} cannot exceed ${maxLen} characters.`];
+        return '';
+      }
+      return trimmed;
+    };
+
+    const companyName = extractStringField('company_name', 'Company name', true);
+    const websiteUrl = extractStringField('website_url', 'Website URL');
+    const industry = extractStringField('industry', 'Industry');
+    const companySize = extractStringField('company_size', 'Company size');
+    const location = extractStringField('location', 'Location');
+    const description = extractStringField('description', 'Description');
+
+    if (!errors.website_url && websiteUrl !== '' && !isValidHttpUrl(websiteUrl)) {
+      errors.website_url = ['Enter a valid URL starting with http:// or https://.'];
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json(errors);
+      return;
+    }
+
+    const employerId = req.user!.id;
+    const existing = findEmployerProfileByEmployerId(employerId);
+    const ts = nowIso();
+
+    if (!existing) {
+      const created: EmployerProfileRecord = {
+        id: randomUUID(),
+        employer_id: employerId,
+        company_name: companyName,
+        website_url: websiteUrl,
+        industry,
+        company_size: companySize,
+        location,
+        description,
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.employerProfiles.set(created.id, created);
+      res.status(201).json(serializeEmployerProfile(employerId, created));
+      return;
+    }
+
+    existing.company_name = companyName;
+    existing.website_url = websiteUrl;
+    existing.industry = industry;
+    existing.company_size = companySize;
+    existing.location = location;
+    existing.description = description;
+    existing.updated_at = ts;
+
+    res.status(200).json(serializeEmployerProfile(employerId, existing));
+  },
+);
+
+/**
+ * GET /api/v1/employer/dashboard/
+ *
+ * Returns live server-calculated dashboard metrics for the authenticated EMPLOYER.
+ */
+employerRouter.get(
+  '/dashboard/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    expireStaleAttempts();
+    const employerId = req.user!.id;
+    const companyProfile = findEmployerProfileByEmployerId(employerId);
+    const completeness = computeCompanyProfileCompleteness(companyProfile);
+
+    let shortlistCount = 0;
+    for (const entry of store.shortlists.values()) {
+      if (entry.employer_id !== employerId) {
+        continue;
+      }
+      const user = store.users.get(entry.candidate_id);
+      if (!user || !user.is_active || user.role !== 'CANDIDATE') {
+        continue;
+      }
+      const profile = findProfileByUserId(user.id);
+      if (!profile || profile.visibility === 'PRIVATE') {
+        continue;
+      }
+      shortlistCount += 1;
+    }
+
+    let availableVerifiedCandidateCount = 0;
+    for (const profile of store.profiles.values()) {
+      if (profile.visibility === 'PRIVATE') {
+        continue;
+      }
+      const user = store.users.get(profile.userId);
+      if (!user || !user.is_active || user.role !== 'CANDIDATE') {
+        continue;
+      }
+      const { verifiedSkillsList } = buildVerifiedSkillsSummary(user.id);
+      if (verifiedSkillsList.length > 0) {
+        availableVerifiedCandidateCount += 1;
+      }
+    }
+
+    let pipelineCount = 0;
+    let activePipelineCount = 0;
+    let hiredCount = 0;
+    let rejectedCount = 0;
+
+    for (const record of store.employerPipelines.values()) {
+      if (record.employer_id !== employerId) {
+        continue;
+      }
+      const user = store.users.get(record.candidate_id);
+      if (!user || !user.is_active || user.role !== 'CANDIDATE') {
+        continue;
+      }
+      const profile = findProfileByUserId(user.id);
+      if (!profile || profile.visibility === 'PRIVATE') {
+        continue;
+      }
+      pipelineCount += 1;
+      if (record.stage === 'HIRED') {
+        hiredCount += 1;
+      } else if (record.stage === 'REJECTED') {
+        rejectedCount += 1;
+      } else {
+        activePipelineCount += 1;
+      }
+    }
+
+    res.status(200).json({
+      ...completeness,
+      has_company_profile: Boolean(companyProfile),
+      company_name: companyProfile?.company_name ?? '',
+      shortlist_count: shortlistCount,
+      available_verified_candidate_count: availableVerifiedCandidateCount,
+      pipeline_count: pipelineCount,
+      active_pipeline_count: activePipelineCount,
+      hired_count: hiredCount,
+      rejected_count: rejectedCount,
+    });
+  },
+);
+
+/**
  * GET /api/v1/employer/candidates/
  *
- * Discovers and filters candidates with passing assessment evidence.
+ * Discovers and filters candidates with optional verified-only filtering and sorting.
  * Excludes inactive candidates and candidates with PRIVATE visibility.
  */
 employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) => {
@@ -450,14 +739,42 @@ employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) =>
     difficultyFilter = rawDiff;
   }
 
-  // 7. Pagination
+  // 7. Verified-only filter
+  let verifiedOnly = false;
+  if (query.verified_only !== undefined && query.verified_only !== '') {
+    const rawVerifiedOnly = String(query.verified_only).trim().toLowerCase();
+    if (rawVerifiedOnly !== 'true' && rawVerifiedOnly !== 'false') {
+      res.status(400).json({
+        verified_only: ['Invalid verified_only value. Expected "true" or "false".'],
+      });
+      return;
+    }
+    verifiedOnly = rawVerifiedOnly === 'true';
+  }
+
+  // 8. Sort parameter
+  let sortBy: EmployerDiscoverySort = 'verified_skills';
+  if (query.sort !== undefined && query.sort !== '') {
+    const rawSort = String(query.sort).trim().toLowerCase() as EmployerDiscoverySort;
+    if (!VALID_DISCOVERY_SORTS.has(rawSort)) {
+      res.status(400).json({
+        sort: [
+          'Invalid sort choice. Must be one of: verified_skills, evidence_count, recent_verified, experience, best_score.',
+        ],
+      });
+      return;
+    }
+    sortBy = rawSort;
+  }
+
+  // 9. Pagination
   const pagination = parsePaginationParams(query, res);
   if (!pagination) {
     return;
   }
   const { page, pageSize } = pagination;
 
-  // 8. Find and filter candidates
+  // 10. Find and filter candidates
   const shortlistedCandidateIds = new Set<string>();
   if (req.user!.role === 'EMPLOYER') {
     for (const entry of store.shortlists.values()) {
@@ -490,6 +807,7 @@ employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) =>
     linkedin_url: string;
     portfolio_url: string;
     latest_verified_at: string;
+    best_verified_percentage: number | null;
   }
 
   const matchedCandidates: CandidateMatch[] = [];
@@ -538,6 +856,11 @@ employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) =>
     const { candidateEvidence, evidenceBySkillId, verifiedSkillsList } =
       buildVerifiedSkillsSummary(user.id);
 
+    // Verified-only filter
+    if (verifiedOnly && verifiedSkillsList.length === 0) {
+      continue;
+    }
+
     // Difficulty filter: candidate must have verified evidence from an assessment of that difficulty
     if (difficultyFilter !== null) {
       const hasDifficultyEvidence = candidateEvidence.some(
@@ -564,6 +887,13 @@ employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) =>
     }
 
     const latestVerified = verifiedSkillsList[0]?.latest_verified_at ?? '';
+    const bestVerifiedPercentage =
+      candidateEvidence.length > 0
+        ? candidateEvidence.reduce(
+            (max, ev) => (ev.final_percentage > max ? ev.final_percentage : max),
+            0,
+          )
+        : null;
 
     matchedCandidates.push({
       ...buildSanitizedCandidateSummary(
@@ -573,26 +903,86 @@ employerRouter.get('/candidates/', (req: AuthenticatedRequest, res: Response) =>
         candidateEvidence.length,
       ),
       latest_verified_at: latestVerified,
+      best_verified_percentage: bestVerifiedPercentage,
     });
   }
 
-  // 9. Stable sorting: most verified skills first, then most evidence, then recency, name, and canonical ID
-  matchedCandidates.sort((a, b) => {
-    if (b.verified_skills_count !== a.verified_skills_count) {
-      return b.verified_skills_count - a.verified_skills_count;
+  // 11. Deterministic sorting with stable tie-breakers
+  const compareVerifiedTimestampDesc = (aVal: string, bVal: string): number => {
+    const hasA = aVal.length > 0;
+    const hasB = bVal.length > 0;
+    if (hasA !== hasB) {
+      return hasB ? 1 : -1;
     }
-    if (b.total_evidence_count !== a.total_evidence_count) {
-      return b.total_evidence_count - a.total_evidence_count;
+    if (!hasA && !hasB) {
+      return 0;
     }
+    const timeA = Date.parse(aVal);
+    const timeB = Date.parse(bVal);
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeB !== timeA) {
+      return timeB - timeA;
+    }
+    return bVal.localeCompare(aVal);
+  };
+
+  const compareTieBreakers = (a: CandidateMatch, b: CandidateMatch): number => {
     return (
-      b.latest_verified_at.localeCompare(a.latest_verified_at) ||
+      b.verified_skills_count - a.verified_skills_count ||
+      b.total_evidence_count - a.total_evidence_count ||
+      compareVerifiedTimestampDesc(a.latest_verified_at, b.latest_verified_at) ||
       a.first_name.localeCompare(b.first_name) ||
       a.last_name.localeCompare(b.last_name) ||
       a.id.localeCompare(b.id)
     );
+  };
+
+  matchedCandidates.sort((a, b) => {
+    switch (sortBy) {
+      case 'evidence_count':
+        if (b.total_evidence_count !== a.total_evidence_count) {
+          return b.total_evidence_count - a.total_evidence_count;
+        }
+        return compareTieBreakers(a, b);
+      case 'recent_verified': {
+        const recencyDiff = compareVerifiedTimestampDesc(
+          a.latest_verified_at,
+          b.latest_verified_at,
+        );
+        if (recencyDiff !== 0) {
+          return recencyDiff;
+        }
+        return compareTieBreakers(a, b);
+      }
+      case 'experience': {
+        const hasExpA = a.years_of_experience !== null;
+        const hasExpB = b.years_of_experience !== null;
+        if (hasExpA !== hasExpB) {
+          return hasExpB ? 1 : -1;
+        }
+        if (
+          a.years_of_experience !== null &&
+          b.years_of_experience !== null &&
+          b.years_of_experience !== a.years_of_experience
+        ) {
+          return b.years_of_experience - a.years_of_experience;
+        }
+        return compareTieBreakers(a, b);
+      }
+      case 'best_score': {
+        const scoreA = a.best_verified_percentage ?? -1;
+        const scoreB = b.best_verified_percentage ?? -1;
+        if (scoreB !== scoreA) {
+          return scoreB - scoreA;
+        }
+        return compareTieBreakers(a, b);
+      }
+      case 'verified_skills':
+      default:
+        return compareTieBreakers(a, b);
+    }
   });
 
-  // 10. Paginate
+  // 12. Paginate
   const count = matchedCandidates.length;
   const totalPages = Math.ceil(count / pageSize) || 1;
   const offset = (page - 1) * pageSize;
@@ -734,6 +1124,7 @@ employerRouter.post(
       created_at: nowIso(),
     };
     store.shortlists.set(record.id, record);
+    getOrCreatePipelineRecord(employerId, user.id);
 
     res.status(201).json({
       id: record.id,
@@ -741,6 +1132,421 @@ employerRouter.post(
       profile_id: profile.id,
       created_at: record.created_at,
     });
+  },
+);
+
+const VALID_STAGES = new Set<HiringStage>([
+  'SHORTLISTED',
+  'SCREENING',
+  'INTERVIEW',
+  'OFFER',
+  'HIRED',
+  'REJECTED',
+]);
+
+function getOrCreatePipelineRecord(
+  employerId: string,
+  candidateId: string,
+): EmployerPipelineRecord {
+  let record = findEmployerPipeline(employerId, candidateId);
+  if (!record) {
+    const ts = nowIso();
+    record = {
+      id: randomUUID(),
+      employer_id: employerId,
+      candidate_id: candidateId,
+      stage: 'SHORTLISTED',
+      decision: null,
+      decision_reason: null,
+      decision_at: null,
+      stage_updated_at: ts,
+      created_at: ts,
+      updated_at: ts,
+    };
+    store.employerPipelines.set(record.id, record);
+
+    const audit: EmployerPipelineAuditRecord = {
+      id: randomUUID(),
+      pipeline_id: record.id,
+      employer_id: employerId,
+      candidate_id: candidateId,
+      from_stage: null,
+      to_stage: 'SHORTLISTED',
+      decision: null,
+      decision_reason: null,
+      recorded_at: ts,
+    };
+    store.employerPipelineAudits.set(audit.id, audit);
+  }
+  return record;
+}
+
+/**
+ * GET /api/v1/employer/pipeline/
+ *
+ * Lists hiring pipeline records owned by the authenticated EMPLOYER.
+ * Supports filtering by stage and keyword search on candidate name/headline/location/bio.
+ */
+employerRouter.get(
+  '/pipeline/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    expireStaleAttempts();
+    const pagination = parsePaginationParams(req.query, res);
+    if (!pagination) {
+      return;
+    }
+    const { page, pageSize } = pagination;
+    const employerId = req.user!.id;
+    const query = req.query;
+
+    let stageFilter: HiringStage | null = null;
+    if (query.stage !== undefined && query.stage !== '') {
+      const raw = String(query.stage).trim().toUpperCase() as HiringStage;
+      if (VALID_STAGES.has(raw)) {
+        stageFilter = raw;
+      }
+    }
+
+    const q = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+
+    const ownedRecords: EmployerPipelineRecord[] = [];
+    for (const rec of store.employerPipelines.values()) {
+      if (rec.employer_id === employerId) {
+        ownedRecords.push(rec);
+      }
+    }
+
+    ownedRecords.sort((a, b) => b.stage_updated_at.localeCompare(a.stage_updated_at));
+
+    const results: Array<
+      EmployerPipelineRecord & {
+        candidate_summary: ReturnType<typeof buildSanitizedCandidateSummary>;
+        notes_count: number;
+        is_shortlisted: boolean;
+      }
+    > = [];
+
+    for (const rec of ownedRecords) {
+      const user = store.users.get(rec.candidate_id);
+      if (!user || !user.is_active || user.role !== 'CANDIDATE') {
+        continue;
+      }
+      const profile = findProfileByUserId(user.id);
+      if (!profile || profile.visibility === 'PRIVATE') {
+        continue;
+      }
+
+      if (stageFilter !== null && rec.stage !== stageFilter) {
+        continue;
+      }
+
+      if (q) {
+        const fullName = `${user.first_name} ${user.last_name}`.toLowerCase();
+        const inName = fullName.includes(q) || user.first_name.toLowerCase().includes(q) || user.last_name.toLowerCase().includes(q);
+        const inHeadline = profile.headline.toLowerCase().includes(q);
+        const inLocation = profile.location.toLowerCase().includes(q);
+        const inBio = profile.bio.toLowerCase().includes(q);
+        if (!inName && !inHeadline && !inLocation && !inBio) {
+          continue;
+        }
+      }
+
+      let notesCount = 0;
+      for (const note of store.employerRecruiterNotes.values()) {
+        if (note.employer_id === employerId && note.candidate_id === user.id) {
+          notesCount += 1;
+        }
+      }
+
+      const isShortlisted = Boolean(findShortlistEntry(employerId, user.id));
+
+      results.push({
+        ...rec,
+        candidate_summary: buildSanitizedCandidateSummary(user, profile),
+        notes_count: notesCount,
+        is_shortlisted: isShortlisted,
+      });
+    }
+
+    const count = results.length;
+    const totalPages = Math.ceil(count / pageSize) || 1;
+    const offset = (page - 1) * pageSize;
+    const paginated = results.slice(offset, offset + pageSize);
+
+    res.status(200).json({
+      count,
+      page,
+      page_size: pageSize,
+      total_pages: totalPages,
+      results: paginated,
+    });
+  },
+);
+
+/**
+ * GET /api/v1/employer/pipeline/:candidateId/
+ */
+employerRouter.get(
+  '/pipeline/:candidateId/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const { user, profile } = resolveCandidateById(rawId);
+    if (!user || !profile || profile.visibility === 'PRIVATE') {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+
+    const employerId = req.user!.id;
+    const record = getOrCreatePipelineRecord(employerId, user.id);
+
+    let notesCount = 0;
+    for (const note of store.employerRecruiterNotes.values()) {
+      if (note.employer_id === employerId && note.candidate_id === user.id) {
+        notesCount += 1;
+      }
+    }
+
+    res.status(200).json({
+      ...record,
+      candidate_summary: buildSanitizedCandidateSummary(user, profile),
+      notes_count: notesCount,
+      is_shortlisted: Boolean(findShortlistEntry(employerId, user.id)),
+    });
+  },
+);
+
+/**
+ * PATCH /api/v1/employer/pipeline/:candidateId/stage/
+ */
+employerRouter.patch(
+  '/pipeline/:candidateId/stage/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const { user, profile } = resolveCandidateById(rawId);
+    if (!user || !profile) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+
+    const employerId = req.user!.id;
+    const record = getOrCreatePipelineRecord(employerId, user.id);
+
+    if (record.stage === 'HIRED' || record.stage === 'REJECTED') {
+      res.status(400).json({
+        detail: 'Cannot change stage of a candidate who has reached a terminal decision (HIRED or REJECTED).',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rawStage = body?.stage;
+    if (typeof rawStage !== 'string' || !VALID_STAGES.has(rawStage as HiringStage)) {
+      res.status(400).json({ stage: ['Invalid hiring stage choice.'] });
+      return;
+    }
+    const toStage = rawStage as HiringStage;
+    const reason = typeof body?.decision_reason === 'string' ? body.decision_reason.trim() : null;
+
+    if (toStage === record.stage) {
+      res.status(200).json({
+        ...record,
+        candidate_summary: buildSanitizedCandidateSummary(user, profile),
+      });
+      return;
+    }
+
+    const fromStage = record.stage;
+    const ts = nowIso();
+    const isTerminal = toStage === 'HIRED' || toStage === 'REJECTED';
+    const decision: HiringDecision = isTerminal ? (toStage === 'HIRED' ? 'HIRED' : 'REJECTED') : record.decision;
+
+    record.stage = toStage;
+    record.decision = decision;
+    if (isTerminal) {
+      record.decision_reason = reason;
+      record.decision_at = ts;
+    } else if (reason !== null) {
+      record.decision_reason = reason;
+    }
+    record.stage_updated_at = ts;
+    record.updated_at = ts;
+
+    const audit: EmployerPipelineAuditRecord = {
+      id: randomUUID(),
+      pipeline_id: record.id,
+      employer_id: employerId,
+      candidate_id: user.id,
+      from_stage: fromStage,
+      to_stage: toStage,
+      decision: record.decision,
+      decision_reason: record.decision_reason,
+      recorded_at: ts,
+    };
+    store.employerPipelineAudits.set(audit.id, audit);
+
+    res.status(200).json({
+      ...record,
+      candidate_summary: buildSanitizedCandidateSummary(user, profile),
+    });
+  },
+);
+
+/**
+ * GET /api/v1/employer/pipeline/:candidateId/history/
+ */
+employerRouter.get(
+  '/pipeline/:candidateId/history/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const { user } = resolveCandidateById(rawId);
+    const canonicalCandidateId = user ? user.id : rawId;
+    const employerId = req.user!.id;
+
+    const audits: EmployerPipelineAuditRecord[] = [];
+    for (const audit of store.employerPipelineAudits.values()) {
+      if (audit.employer_id === employerId && audit.candidate_id === canonicalCandidateId) {
+        audits.push(audit);
+      }
+    }
+
+    audits.sort((a, b) => b.recorded_at.localeCompare(a.recorded_at));
+
+    res.status(200).json({
+      count: audits.length,
+      results: audits,
+    });
+  },
+);
+
+/**
+ * GET /api/v1/employer/pipeline/:candidateId/notes/
+ */
+employerRouter.get(
+  '/pipeline/:candidateId/notes/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const { user } = resolveCandidateById(rawId);
+    const canonicalCandidateId = user ? user.id : rawId;
+    const employerId = req.user!.id;
+
+    const notes: EmployerRecruiterNoteRecord[] = [];
+    for (const note of store.employerRecruiterNotes.values()) {
+      if (note.employer_id === employerId && note.candidate_id === canonicalCandidateId) {
+        notes.push(note);
+      }
+    }
+
+    notes.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    res.status(200).json({
+      count: notes.length,
+      results: notes,
+    });
+  },
+);
+
+/**
+ * POST /api/v1/employer/pipeline/:candidateId/notes/
+ */
+employerRouter.post(
+  '/pipeline/:candidateId/notes/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.candidateId).trim();
+    const { user, profile } = resolveCandidateById(rawId);
+    if (!user || !profile) {
+      res.status(404).json({ detail: 'Candidate not found.' });
+      return;
+    }
+
+    const employerId = req.user!.id;
+    getOrCreatePipelineRecord(employerId, user.id);
+
+    const body = req.body as Record<string, unknown>;
+    const contentRaw = body?.content;
+    if (typeof contentRaw !== 'string' || !contentRaw.trim()) {
+      res.status(400).json({ content: ['Note content cannot be blank.'] });
+      return;
+    }
+    const content = contentRaw.trim();
+    if (content.length > 2000) {
+      res.status(400).json({ content: ['Note content cannot exceed 2000 characters.'] });
+      return;
+    }
+
+    const ts = nowIso();
+    const note: EmployerRecruiterNoteRecord = {
+      id: randomUUID(),
+      employer_id: employerId,
+      candidate_id: user.id,
+      content,
+      created_at: ts,
+      updated_at: ts,
+    };
+    store.employerRecruiterNotes.set(note.id, note);
+
+    res.status(201).json(note);
+  },
+);
+
+/**
+ * PATCH /api/v1/employer/pipeline/:candidateId/notes/:noteId/
+ */
+employerRouter.patch(
+  '/pipeline/:candidateId/notes/:noteId/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const noteId = String(req.params.noteId).trim();
+    const note = store.employerRecruiterNotes.get(noteId);
+    const employerId = req.user!.id;
+
+    if (!note || note.employer_id !== employerId) {
+      res.status(404).json({ detail: 'Note not found.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const contentRaw = body?.content;
+    if (typeof contentRaw !== 'string' || !contentRaw.trim()) {
+      res.status(400).json({ content: ['Note content cannot be blank.'] });
+      return;
+    }
+    const content = contentRaw.trim();
+    if (content.length > 2000) {
+      res.status(400).json({ content: ['Note content cannot exceed 2000 characters.'] });
+      return;
+    }
+
+    note.content = content;
+    note.updated_at = nowIso();
+
+    res.status(200).json(note);
+  },
+);
+
+/**
+ * DELETE /api/v1/employer/pipeline/:candidateId/notes/:noteId/
+ */
+employerRouter.delete(
+  '/pipeline/:candidateId/notes/:noteId/',
+  requireRole('EMPLOYER'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const noteId = String(req.params.noteId).trim();
+    const note = store.employerRecruiterNotes.get(noteId);
+    const employerId = req.user!.id;
+
+    if (!note || note.employer_id !== employerId) {
+      res.status(404).json({ detail: 'Note not found.' });
+      return;
+    }
+
+    store.employerRecruiterNotes.delete(note.id);
+    res.status(204).send();
   },
 );
 
@@ -819,7 +1625,15 @@ employerRouter.get(
       return;
     }
 
-    // 4. Return sanitized passport
-    res.status(200).json(buildEmployerCandidatePassport(user, profile));
+    // 4. Return sanitized passport with employer-scoped shortlist indicator
+    const isShortlisted =
+      req.user!.role === 'EMPLOYER'
+        ? Boolean(findShortlistEntry(req.user!.id, user.id))
+        : false;
+
+    res.status(200).json({
+      ...buildEmployerCandidatePassport(user, profile),
+      is_shortlisted: isShortlisted,
+    });
   },
 );

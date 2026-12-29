@@ -4,7 +4,12 @@ import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { AuthApiError } from '../../auth/authApi';
-import { getEmployerCandidatePassport } from '../employersApi';
+import { useAuth } from '../../auth/useAuth';
+import {
+  addCandidateToShortlist,
+  getEmployerCandidatePassport,
+  removeCandidateFromShortlist,
+} from '../employersApi';
 import type { EmployerCandidatePassport } from '../types';
 import { EmployerPassportHeader } from '../components/EmployerPassportHeader';
 import { EmployerPassportSummaryComponent } from '../components/EmployerPassportSummaryComponent';
@@ -15,6 +20,7 @@ import { EmployerExperienceSection } from '../components/EmployerExperienceSecti
 import { EmployerCertificationsSection } from '../components/EmployerCertificationsSection';
 
 export function EmployerCandidatePassportPage() {
+  const { user } = useAuth();
   const { candidateId } = useParams<{ candidateId: string }>();
   const location = useLocation();
   const routeState = location.state as { fromPath?: string; fromSearch?: string } | null;
@@ -46,16 +52,29 @@ export function EmployerCandidatePassportPage() {
     isNotFound: boolean;
   } | null>(null);
   const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
+  const [shortlistPending, setShortlistPending] = useState(false);
+  const [shortlistError, setShortlistError] = useState<string | null>(null);
+  const shortlistInFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   if (requestKey !== prevRequestKey) {
     setPrevRequestKey(requestKey);
     setSettledState(null);
+    setShortlistError(null);
   }
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loading = settledState?.requestKey !== requestKey;
   const passport = settledState?.requestKey === requestKey ? settledState.passport : null;
   const error = settledState?.requestKey === requestKey ? settledState.error : null;
   const isNotFound = settledState?.requestKey === requestKey ? settledState.isNotFound : false;
+  const canManageShortlist = user?.role === 'EMPLOYER';
 
   useEffect(() => {
     let active = true;
@@ -201,10 +220,64 @@ export function EmployerCandidatePassportPage() {
     );
   }
 
+  const handleToggleShortlist = async () => {
+    if (!passport || !canManageShortlist || shortlistInFlightRef.current) {
+      return;
+    }
+
+    const targetCandidateId = passport.profile.candidate_id;
+    const mutationRequestKey = requestKey;
+    const targetShortlisted = !passport.is_shortlisted;
+
+    shortlistInFlightRef.current = true;
+    setShortlistPending(true);
+    setShortlistError(null);
+
+    try {
+      if (targetShortlisted) {
+        await addCandidateToShortlist(targetCandidateId);
+      } else {
+        await removeCandidateFromShortlist(targetCandidateId);
+      }
+
+      if (!isMountedRef.current) return;
+      setSettledState((prev) => {
+        if (!prev || prev.requestKey !== mutationRequestKey || !prev.passport) {
+          return prev;
+        }
+        return {
+          ...prev,
+          passport: {
+            ...prev.passport,
+            is_shortlisted: targetShortlisted,
+          },
+        };
+      });
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const message =
+        err instanceof AuthApiError
+          ? err.message
+          : `Unable to ${targetShortlisted ? 'add candidate to' : 'remove candidate from'} shortlist.`;
+      setShortlistError(message);
+    } finally {
+      shortlistInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setShortlistPending(false);
+      }
+    }
+  };
+
   return (
     <div className="space-y-8">
       <EmployerPassportHeader
         profile={passport.profile}
+        verifiedSkillsCount={passport.summary.verified_skills_count}
+        isShortlisted={Boolean(passport.is_shortlisted)}
+        canManageShortlist={canManageShortlist}
+        shortlistPending={shortlistPending}
+        shortlistError={shortlistError}
+        onToggleShortlist={canManageShortlist ? handleToggleShortlist : undefined}
         backTo={backToReturnPath}
         backLabel={backLabel}
       />

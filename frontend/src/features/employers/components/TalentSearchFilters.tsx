@@ -1,10 +1,19 @@
 import { useState, useEffect } from 'react';
-import type { AssessmentDifficulty, AvailabilityStatus } from '../types';
+import type {
+  AssessmentDifficulty,
+  AvailabilityStatus,
+  EmployerDiscoverySort,
+} from '../types';
 import type { SkillCatalogItem } from '../../candidate/types';
 import { AuthApiError } from '../../auth/authApi';
 import { listSkillCatalog } from '../../candidate/candidateApi';
 import { Button } from '../../../components/ui/Button';
-import { inputClassName, labelClassName, selectClassName } from '../../../components/ui/formStyles';
+import {
+  fieldErrorClassName,
+  inputClassName,
+  labelClassName,
+  selectClassName,
+} from '../../../components/ui/formStyles';
 
 interface TalentSearchFiltersProps {
   searchQuery: string;
@@ -19,6 +28,10 @@ interface TalentSearchFiltersProps {
   onMinExperienceChange: (exp: number | '') => void;
   difficulty: AssessmentDifficulty | '';
   onDifficultyChange: (diff: AssessmentDifficulty | '') => void;
+  verifiedOnly?: boolean;
+  onVerifiedOnlyChange?: (verifiedOnly: boolean) => void;
+  sort?: EmployerDiscoverySort;
+  onSortChange?: (sort: EmployerDiscoverySort) => void;
   onApplyFilters: () => void;
   onResetFilters: () => void;
   totalResults: number;
@@ -37,6 +50,10 @@ export function TalentSearchFilters({
   onMinExperienceChange,
   difficulty,
   onDifficultyChange,
+  verifiedOnly = false,
+  onVerifiedOnlyChange,
+  sort = 'verified_skills',
+  onSortChange,
   onApplyFilters,
   onResetFilters,
 }: TalentSearchFiltersProps) {
@@ -51,12 +68,23 @@ export function TalentSearchFilters({
   } | null>(null);
   const [isExpanded, setIsExpanded] = useState(hasAdvancedFilters);
   const [prevHasAdvancedFilters, setPrevHasAdvancedFilters] = useState(hasAdvancedFilters);
+  const [minExpDraft, setMinExpDraft] = useState<string>(
+    minExperience === '' ? '' : String(minExperience),
+  );
+  const [prevMinExperienceProp, setPrevMinExperienceProp] = useState(minExperience);
+  const [minExpError, setMinExpError] = useState<string | null>(null);
 
   if (hasAdvancedFilters !== prevHasAdvancedFilters) {
     setPrevHasAdvancedFilters(hasAdvancedFilters);
     if (hasAdvancedFilters) {
       setIsExpanded(true);
     }
+  }
+
+  if (minExperience !== prevMinExperienceProp) {
+    setPrevMinExperienceProp(minExperience);
+    setMinExpDraft(minExperience === '' ? '' : String(minExperience));
+    setMinExpError(null);
   }
 
   const catalogLoading = catalogState?.tick !== catalogReloadTick;
@@ -106,7 +134,8 @@ export function TalentSearchFilters({
     selectedSkillIds.length +
     (availability ? 1 : 0) +
     (minExperience !== '' ? 1 : 0) +
-    (difficulty ? 1 : 0);
+    (difficulty ? 1 : 0) +
+    (verifiedOnly ? 1 : 0);
 
   return (
     <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-5">
@@ -121,10 +150,14 @@ export function TalentSearchFilters({
         </div>
 
         <div className="flex items-center gap-2">
-          {activeFilterCount > 0 && (
+          {(activeFilterCount > 0 || sort !== 'verified_skills') && (
             <button
               type="button"
-              onClick={onResetFilters}
+              onClick={() => {
+                setMinExpDraft('');
+                setMinExpError(null);
+                onResetFilters();
+              }}
               className="text-xs font-semibold text-ink-secondary hover:text-ink-primary underline transition"
             >
               Reset all filters
@@ -170,6 +203,40 @@ export function TalentSearchFilters({
         </div>
       </form>
 
+      {/* Discovery sort & verified-only controls */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line-subtle pt-3">
+        <div className="flex items-center gap-2.5">
+          <input
+            id="talent-filter-verified-only"
+            type="checkbox"
+            checked={verifiedOnly}
+            onChange={(e) => onVerifiedOnlyChange?.(e.target.checked)}
+            className="h-4 w-4 rounded border-line-subtle bg-surface text-accent-primary focus:ring-2 focus:ring-accent-primary/25"
+          />
+          <label htmlFor="talent-filter-verified-only" className="text-sm font-medium text-ink-primary">
+            Verified skills only
+          </label>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <label htmlFor="talent-sort-select" className="text-xs font-medium text-ink-secondary">
+            Sort by
+          </label>
+          <select
+            id="talent-sort-select"
+            value={sort}
+            onChange={(e) => onSortChange?.(e.target.value as EmployerDiscoverySort)}
+            className={`${selectClassName} w-auto min-w-52 py-1.5`}
+          >
+            <option value="verified_skills">Most verified skills</option>
+            <option value="evidence_count">Most evidence items</option>
+            <option value="recent_verified">Most recently verified</option>
+            <option value="best_score">Highest verified score</option>
+            <option value="experience">Most experience</option>
+          </select>
+        </div>
+      </div>
+
       {/* Advanced filters drawer */}
       {isExpanded && (
         <div
@@ -205,14 +272,33 @@ export function TalentSearchFilters({
                 type="number"
                 min="0"
                 max="60"
-                value={minExperience}
+                value={minExpDraft}
+                aria-invalid={Boolean(minExpError)}
+                aria-describedby={minExpError ? 'talent-filter-minexp-error' : undefined}
                 onChange={(e) => {
                   const val = e.target.value;
-                  onMinExperienceChange(val === '' ? '' : Math.max(0, Number(val)));
+                  setMinExpDraft(val);
+                  if (val.trim() === '') {
+                    setMinExpError(null);
+                    onMinExperienceChange('');
+                    return;
+                  }
+                  const num = Number(val);
+                  if (!Number.isFinite(num) || num < 0 || num > 60) {
+                    setMinExpError('Enter a value between 0 and 60 years.');
+                    return;
+                  }
+                  setMinExpError(null);
+                  onMinExperienceChange(num);
                 }}
                 placeholder="e.g. 3"
                 className={`mt-1 ${inputClassName}`}
               />
+              {minExpError && (
+                <p id="talent-filter-minexp-error" role="alert" className={fieldErrorClassName}>
+                  {minExpError}
+                </p>
+              )}
             </div>
 
             {/* Assessment Difficulty */}

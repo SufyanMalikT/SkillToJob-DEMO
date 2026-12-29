@@ -230,6 +230,16 @@ describe('Employer Shortlist Page & Navigation', () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/v1/auth/me/')) return jsonResponse(employerUser);
+      if (url.endsWith('/v1/employer/dashboard/')) {
+        return jsonResponse({
+          company_profile_completed: false,
+          company_profile_completion_percentage: 83,
+          has_company_profile: true,
+          company_name: 'Compiler Systems Labs',
+          shortlist_count: 0,
+          available_verified_candidate_count: 2,
+        });
+      }
       if (url.includes('/v1/employer/shortlist/')) {
         return jsonResponse(createShortlistResponse([]));
       }
@@ -285,6 +295,16 @@ describe('Employer Shortlist Page & Navigation', () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/v1/auth/me/')) return jsonResponse(employerUser);
+      if (url.endsWith('/v1/employer/dashboard/')) {
+        return jsonResponse({
+          company_profile_completed: false,
+          company_profile_completion_percentage: 83,
+          has_company_profile: true,
+          company_name: 'Compiler Systems Labs',
+          shortlist_count: 1,
+          available_verified_candidate_count: 2,
+        });
+      }
       if (url.includes('/v1/employer/shortlist/')) {
         return jsonResponse(createShortlistResponse([shortlistedCandidate1]));
       }
@@ -294,7 +314,7 @@ describe('Employer Shortlist Page & Navigation', () => {
     renderApp(['/employer/dashboard']);
 
     expect(await screen.findByRole('heading', { name: 'Welcome, Grace Hopper' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Talent Discovery' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Open Talent Discovery' })).toHaveAttribute(
       'href',
       '/employer/talent',
     );

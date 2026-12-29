@@ -276,6 +276,16 @@ describe('Employer Navigation, Routing & Candidate Passport Integration', () => 
       if (url.endsWith('/v1/skills/')) {
         return jsonResponse(skillsCatalog);
       }
+      if (url.endsWith('/v1/employer/dashboard/')) {
+        return jsonResponse({
+          company_profile_completed: false,
+          company_profile_completion_percentage: 83,
+          has_company_profile: true,
+          company_name: 'Compiler Systems Labs',
+          shortlist_count: 1,
+          available_verified_candidate_count: 2,
+        });
+      }
       if (url.includes('/v1/employer/candidates/cand-2/passport/')) {
         return jsonResponse(candidate2Passport);
       }
@@ -343,7 +353,7 @@ describe('Employer Navigation, Routing & Candidate Passport Integration', () => 
     expect(screen.getByText('Talent Discovery Active')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Discover Verified Talent' })).not.toBeInTheDocument();
 
-    const discoveryLink = screen.getByRole('link', { name: 'Open Talent Discovery' });
+    const discoveryLink = await screen.findByRole('link', { name: 'Open Talent Discovery' });
     expect(discoveryLink).toHaveAttribute('href', '/employer/talent');
     expect(screen.getByRole('link', { name: 'View account' })).toHaveAttribute('href', '/profile');
 

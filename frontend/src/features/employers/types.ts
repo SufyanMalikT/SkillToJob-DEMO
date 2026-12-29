@@ -4,6 +4,13 @@ import type { EvidenceVerificationSource, PassportSkillMeta, PassportSelfReporte
 
 export type { AssessmentDifficulty, AvailabilityStatus, ProfileVisibility, SkillProficiency };
 
+export type EmployerDiscoverySort =
+  | 'verified_skills'
+  | 'evidence_count'
+  | 'recent_verified'
+  | 'experience'
+  | 'best_score';
+
 export interface EmployerCandidateSearchFilters {
   q?: string;
   skills?: string;
@@ -11,9 +18,115 @@ export interface EmployerCandidateSearchFilters {
   availability?: AvailabilityStatus | '';
   min_experience?: number | '';
   difficulty?: AssessmentDifficulty | '';
+  verified_only?: boolean;
+  sort?: EmployerDiscoverySort;
   page?: number;
   page_size?: number;
 }
+
+export interface EmployerCompanyProfile {
+  id: string | null;
+  employer_id: string;
+  company_name: string;
+  website_url: string;
+  industry: string;
+  company_size: string;
+  location: string;
+  description: string;
+  created_at: string | null;
+  updated_at: string | null;
+  has_profile: boolean;
+  company_profile_completed: boolean;
+  company_profile_completion_percentage: number;
+}
+
+export interface EmployerCompanyProfilePayload {
+  company_name: string;
+  website_url: string;
+  industry: string;
+  company_size: string;
+  location: string;
+  description: string;
+}
+
+export interface EmployerDashboardSummary {
+  company_profile_completed: boolean;
+  company_profile_completion_percentage: number;
+  has_company_profile: boolean;
+  company_name: string;
+  shortlist_count: number;
+  available_verified_candidate_count: number;
+  pipeline_count: number;
+  active_pipeline_count: number;
+  hired_count: number;
+  rejected_count: number;
+}
+
+export type HiringStage =
+  | 'SHORTLISTED'
+  | 'SCREENING'
+  | 'INTERVIEW'
+  | 'OFFER'
+  | 'HIRED'
+  | 'REJECTED';
+
+export type HiringDecision = null | 'HIRED' | 'REJECTED';
+
+export interface EmployerPipelineRecord {
+  id: string;
+  employer_id: string;
+  candidate_id: string;
+  stage: HiringStage;
+  decision: HiringDecision;
+  decision_reason: string | null;
+  decision_at: string | null;
+  stage_updated_at: string;
+  created_at: string;
+  updated_at: string;
+  candidate_summary?: EmployerCandidate;
+  notes_count?: number;
+  is_shortlisted?: boolean;
+}
+
+export interface EmployerPipelineSearchResponse {
+  count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  results: EmployerPipelineRecord[];
+}
+
+export interface EmployerPipelineAuditRecord {
+  id: string;
+  pipeline_id: string;
+  employer_id: string;
+  candidate_id: string;
+  from_stage: HiringStage | null;
+  to_stage: HiringStage;
+  decision: HiringDecision;
+  decision_reason: string | null;
+  recorded_at: string;
+}
+
+export interface EmployerPipelineAuditResponse {
+  count: number;
+  results: EmployerPipelineAuditRecord[];
+}
+
+export interface EmployerRecruiterNoteRecord {
+  id: string;
+  employer_id: string;
+  candidate_id: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmployerRecruiterNoteResponse {
+  count: number;
+  results: EmployerRecruiterNoteRecord[];
+}
+
 
 export interface EmployerVerifiedSkillSummary {
   id: string;
@@ -168,4 +281,5 @@ export interface EmployerCandidatePassport {
   educations: EmployerEducation[];
   experiences: EmployerWorkExperience[];
   certifications: EmployerCertification[];
+  is_shortlisted?: boolean;
 }

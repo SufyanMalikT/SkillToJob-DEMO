@@ -76,6 +76,16 @@ const ShortlistedCandidatesPage = lazy(() =>
     default: m.ShortlistedCandidatesPage,
   })),
 );
+const EmployerCompanyProfilePage = lazy(() =>
+  import('./features/employers/pages/EmployerCompanyProfilePage').then((m) => ({
+    default: m.EmployerCompanyProfilePage,
+  })),
+);
+const HiringPipelinePage = lazy(() =>
+  import('./features/employers/pages/HiringPipelinePage').then((m) => ({
+    default: m.HiringPipelinePage,
+  })),
+);
 
 const AdminDashboardPage = lazy(() =>
   import('./features/auth/pages/AdminDashboardPage').then((m) => ({
@@ -174,6 +184,8 @@ export function AppRoutes() {
 
             <Route element={<RoleRoute allowedRoles={['EMPLOYER']} />}>
               <Route path="/employer/shortlist" element={<ShortlistedCandidatesPage />} />
+              <Route path="/employer/pipeline" element={<HiringPipelinePage />} />
+              <Route path="/employer/company" element={<EmployerCompanyProfilePage />} />
             </Route>
 
             <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>

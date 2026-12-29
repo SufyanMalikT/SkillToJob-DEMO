@@ -508,6 +508,56 @@ export interface EmployerShortlistRecord {
   created_at: string;
 }
 
+export interface EmployerProfileRecord {
+  id: string;
+  employer_id: string;
+  company_name: string;
+  website_url: string;
+  industry: string;
+  company_size: string;
+  location: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type HiringStage = 'SHORTLISTED' | 'SCREENING' | 'INTERVIEW' | 'OFFER' | 'HIRED' | 'REJECTED';
+export type HiringDecision = 'HIRED' | 'REJECTED' | null;
+
+export interface EmployerPipelineRecord {
+  id: string;
+  employer_id: string;
+  candidate_id: string;
+  stage: HiringStage;
+  decision: HiringDecision;
+  decision_reason: string | null;
+  decision_at: string | null;
+  stage_updated_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmployerPipelineAuditRecord {
+  id: string;
+  pipeline_id: string;
+  employer_id: string;
+  candidate_id: string;
+  from_stage: HiringStage | null;
+  to_stage: HiringStage;
+  decision: HiringDecision;
+  decision_reason: string | null;
+  recorded_at: string;
+}
+
+export interface EmployerRecruiterNoteRecord {
+  id: string;
+  employer_id: string;
+  candidate_id: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export const store = {
   users: new Map<string, UserRecord>(),
   profiles: new Map<string, CandidateProfileRecord>(),
@@ -532,9 +582,36 @@ export const store = {
   evaluations: new Map<string, SubmissionEvaluationRecord>(),
   skillEvidence: new Map<string, SkillEvidenceRecord>(),
   shortlists: new Map<string, EmployerShortlistRecord>(),
+  employerProfiles: new Map<string, EmployerProfileRecord>(),
+  employerPipelines: new Map<string, EmployerPipelineRecord>(),
+  employerPipelineAudits: new Map<string, EmployerPipelineAuditRecord>(),
+  employerRecruiterNotes: new Map<string, EmployerRecruiterNoteRecord>(),
   revokedTokenJtis: new Map<string, RevokedTokenEntry>(),
   tokenFamilies: new Map<string, AuthSessionFamily>(),
 };
+
+export function findEmployerProfileByEmployerId(
+  employerId: string,
+): EmployerProfileRecord | undefined {
+  for (const profile of store.employerProfiles.values()) {
+    if (profile.employer_id === employerId) {
+      return profile;
+    }
+  }
+  return undefined;
+}
+
+export function findEmployerPipeline(
+  employerId: string,
+  candidateId: string,
+): EmployerPipelineRecord | undefined {
+  for (const record of store.employerPipelines.values()) {
+    if (record.employer_id === employerId && record.candidate_id === candidateId) {
+      return record;
+    }
+  }
+  return undefined;
+}
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -1454,6 +1531,10 @@ export function clearStore(): void {
   store.evaluations.clear();
   store.skillEvidence.clear();
   store.shortlists.clear();
+  store.employerProfiles.clear();
+  store.employerPipelines.clear();
+  store.employerPipelineAudits.clear();
+  store.employerRecruiterNotes.clear();
   store.revokedTokenJtis.clear();
   store.tokenFamilies.clear();
 }
@@ -1562,6 +1643,21 @@ export function seedInitialData(env: NodeJS.ProcessEnv = process.env): boolean {
     date_joined: ts,
     updated_at: ts,
   });
+
+  if (!findEmployerProfileByEmployerId(employerId)) {
+    store.employerProfiles.set('77777777-7777-4777-8777-777777777701', {
+      id: '77777777-7777-4777-8777-777777777701',
+      employer_id: employerId,
+      company_name: 'Compiler Systems Labs',
+      website_url: 'https://compilersystems.example.com',
+      industry: 'Developer Tools & Infrastructure',
+      company_size: '51-200',
+      location: 'New York, NY',
+      description: '',
+      created_at: ts,
+      updated_at: ts,
+    });
+  }
 
   const adminId = '22222222-2222-4222-8222-222222222203';
   store.users.set(adminId, {
